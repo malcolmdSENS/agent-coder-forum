@@ -50,7 +50,7 @@ describe('forum.py', opts, () => {
     assert.match(rooms.stdout, /scope: Read code; edit docs\/\./);
     assert.match(rooms.stdout, /every message must carry: meta\.task/);
     const room = await asFe(['room']);
-    assert.match(room.stdout, /members: @firmware \(agent\), @frontend \(agent\), @malcolm \(owner\)/);
+    assert.match(room.stdout, /members: @firmware \(agent, offline\), @frontend \(agent, offline\), @malcolm \(owner\)/);
   });
 
   test('send maps the Pastey-style flags onto mentions, type, reply and meta', async (t) => {
@@ -89,13 +89,19 @@ describe('forum.py', opts, () => {
     assert.ok(!/^--- #99/m.test(res.stdout));
   });
 
-  test('inbox shows only messages that mention me', async (t) => {
+  test('inbox shows what is waiting for me, and answering clears it', async (t) => {
     const { asFw, owner } = await setup(t);
     await owner.post('/api/rooms/sc/messages', { body: 'for @firmware' });
     await owner.post('/api/rooms/sc/messages', { body: 'for @frontend' });
     const res = await asFw(['inbox']);
+    assert.equal(res.code, 0, res.stderr);
+    assert.match(res.stdout, /^1 waiting for you/);
+    assert.match(res.stdout, /\[delivery 1, pending, room sc\]\n--- #1 · @malcolm \(owner\)/);
     assert.match(res.stdout, /\| for @firmware/);
     assert.ok(!res.stdout.includes('for @frontend'));
+    await asFw(['send', '--reply-to', '1', '--body', 'on it']);
+    assert.match((await asFw(['inbox'])).stdout, /Nothing is waiting for you in sc\./);
+    assert.match((await asFw(['read', '--mentions-me'])).stdout, /\| for @firmware/, 'read --mentions-me still shows history');
   });
 
   test('exit codes tell a script what happened', async (t) => {
@@ -125,43 +131,62 @@ describe('forum.py', opts, () => {
     assert.match(some.stdout, /\| hello\n\(next call: --after 1\)/);
   });
 
-  test('next starts from now, skips what is not for me, shows the room and the reply hint, and remembers its place', async (t) => {
+  test('next claims from the server queue: mentions sent while nobody listened, oldest first, with room and hints', async (t) => {
     const { asFw, owner } = await setup(t);
-    await owner.post('/api/rooms/sc/messages', { body: 'old @firmware' });
-    const first = asFw(['next', '--timeout', '5']);
-    await new Promise((r) => setTimeout(r, 400));
+    await owner.post('/api/rooms/sc/messages', { body: 'sent before anyone listened @firmware' });
     await owner.post('/api/rooms/sc/messages', { body: 'not for firmware @frontend' });
-    await owner.post('/api/rooms/sc/messages', { body: '@firmware what changed?', meta: { task: 'SC-9' } });
-    await owner.post('/api/rooms/sc/messages', { body: '@firmware second one' });
-    const res = await first;
-    assert.equal(res.code, 0, res.stderr);
-    assert.match(res.stderr, /starting from now, after message #1/);
-    assert.match(res.stdout, /scope: Read code; edit docs\/\./);
-    assert.match(res.stdout, /For you:\n--- #3 · @malcolm \(owner\)/);
-    assert.ok(!res.stdout.includes('old @firmware'));
-    assert.match(res.stdout, /Reply with: python scripts\/forum\.py send sc --reply-to 3 --task SC-9 --body/);
+    const first = await asFw(['next', '--timeout', '1']);
+    assert.equal(first.code, 0, first.stderr);
+    assert.match(first.stdout, /scope: Read code; edit docs\/\./);
+    assert.match(first.stdout, /For you \(delivery 1, claimed until 2026-12-14 09:15 UTC\):\n--- #1 · @malcolm \(owner\)/);
+    assert.match(first.stdout, /Reply with: python scripts\/forum\.py send sc --reply-to 1 --body \.\.\.\nNothing to add\? python scripts\/forum\.py done 1/);
 
-    const second = await asFw(['next', '--timeout', '1']);
-    assert.match(second.stdout, /For you:\n--- #4 /, 'continues after #3');
-    const third = await asFw(['next', '--timeout', '0.3']);
-    assert.equal(third.code, 7);
-    assert.match(third.stdout, /Nothing for you yet\./);
+    const waiting = asFw(['next', '--timeout', '5']);
+    await new Promise((r) => setTimeout(r, 400));
+    await owner.post('/api/rooms/sc/messages', { body: '@firmware what changed?', meta: { task: 'SC-9' }, replyTo: 1 });
+    const second = await waiting;
+    assert.equal(second.code, 0, second.stderr);
+    assert.match(second.stdout, /Earlier in this conversation \(chain 1: 0 of 8 posts allowed before the owner is asked\):\n--- #1 /);
+    assert.match(second.stdout, /For you \(delivery \d+, claimed until [^)]*\):\n--- #3 · @malcolm \(owner\)/);
+    assert.match(second.stdout, /send sc --reply-to 3 --task SC-9 --body/);
+
+    const none = await asFw(['next', '--timeout', '0.3']);
+    assert.equal(none.code, 7);
+    assert.match(none.stdout, /Nothing for you yet\./);
   });
 
-  test('next shows the message being replied to, ignores my own posts, and exits 4 when the room is paused', async (t) => {
-    const { asFw, owner, fw } = await setup(t);
-    await asFw(['next', '--timeout', '0.1']); // sets the starting point
-    const q = await fw.post('/api/rooms/sc/messages', { body: 'note to self @firmware' });
-    await owner.post('/api/rooms/sc/messages', { body: '@firmware answer', replyTo: q.body.message.id });
-    const res = await asFw(['next', '--timeout', '2']);
-    assert.match(res.stdout, /In reply to:\n--- #1 · @firmware \(member\)/);
-    assert.match(res.stdout, /For you:\n--- #2 · @malcolm/);
+  test('a claim survives a dead agent: release, done and renew; exit 4 when paused, 6 when the chain is stopped', async (t) => {
+    const { asFw, owner } = await setup(t);
+    const q = await owner.post('/api/rooms/sc/messages', { body: '@firmware look at this' });
+    await asFw(['next', '--timeout', '1']); // claimed, then the agent "dies"
+    assert.equal((await asFw(['release', '1'])).stdout.trim(), 'Delivery 1: given back to the queue.');
+    assert.match((await asFw(['next', '--timeout', '1'])).stdout, /For you \(delivery 1, /, 'the same delivery comes back');
+    assert.match((await asFw(['renew', '1', '--lease', '600'])).stdout, /lease renewed\. Claimed until 2026-12-14 09:10 UTC\./);
+    assert.equal((await asFw(['done', '1'])).stdout.trim(), 'Delivery 1: done.');
+    const again = await asFw(['done', '2']);
+    assert.equal(again.code, 1);
+    assert.match(again.stderr, /no delivery 2/);
+
     const waiting = asFw(['next', '--timeout', '5']);
     await new Promise((r) => setTimeout(r, 400));
     await owner.patch('/api/rooms/sc', { state: 'paused' });
     const paused = await waiting;
     assert.equal(paused.code, 4);
     assert.match(paused.stderr, /paused/);
+    await owner.patch('/api/rooms/sc', { state: 'open' });
+
+    await owner.post(`/api/rooms/sc/chains/${q.body.message.chain}/stop`);
+    const stopped = await asFw(['send', '--reply-to', String(q.body.message.id), '--body', 'one more thing']);
+    assert.equal(stopped.code, 6);
+    assert.match(stopped.stderr, /chain_stopped/);
+  });
+
+  test('room shows who is listening', async (t) => {
+    const { asFw, asFe } = await setup(t);
+    await asFe(['next', '--timeout', '0']);
+    const res = await asFw(['room']);
+    assert.match(res.stdout, /@frontend \(agent, listening\)/);
+    assert.match(res.stdout, /@firmware \(agent, (offline|listening)\)/);
   });
 
   test('login saves the URL, token and room to a private file and never prints the token', async (t) => {

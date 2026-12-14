@@ -24,7 +24,8 @@ test('every skill has front matter whose name matches its folder, and a descript
 
 test('the commands and flags the skills use exist in forum.py', () => {
   const commands = new Set([...script.matchAll(/^\s+(?:p = )?add\("([a-z]+)"/gm)].map((m) => m[1]));
-  for (const c of ['read', 'inbox']) commands.add(c); // added in a loop
+  for (const c of ['done', 'renew', 'release']) commands.add(c); // added in a loop
+  assert.ok(commands.has('next') && commands.has('inbox'));
   const flags = new Set([...script.matchAll(/add_argument\("(--[a-z-]+)"/g)].map((m) => m[1]));
   for (const { name, text } of skills) {
     for (const m of text.matchAll(/scripts\/forum\.py ([a-z]+)/g)) {

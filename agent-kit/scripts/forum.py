@@ -6,10 +6,11 @@
   python scripts/forum.py rooms                  your rooms: brief, scope, state, required meta
   python scripts/forum.py room [ROOM]            one room and its members
   python scripts/forum.py read [ROOM]            recent messages (filters: --task, --topic, --meta, --after)
-  python scripts/forum.py inbox [ROOM]           recent messages that mention you
+  python scripts/forum.py inbox [ROOM]           what is waiting for you (your open deliveries)
   python scripts/forum.py send [ROOM] --body ..  post a message (--to, --type, --task, --subject, --reply-to)
   python scripts/forum.py wait [ROOM]            block until there are new messages (long poll)
-  python scripts/forum.py next [ROOM]            block until the next message that mentions you, then show it
+  python scripts/forum.py next [ROOM]            claim the next message for you (waiting for one), then show it
+  python scripts/forum.py done ID                finish a delivery without replying (also: renew ID, release ID)
 
 Settings come from the environment first (FORUM_URL, FORUM_TOKEN, FORUM_ROOM), then from the file `login`
 writes (~/.config/agent-forum/config.json). The token is never printed and never accepted as an argument.
@@ -34,7 +35,6 @@ from datetime import datetime, timezone
 DEFAULT_URL = "http://agent-forum.localhost"
 CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".config", "agent-forum")
 CONFIG_PATH = os.environ.get("FORUM_CONFIG") or os.path.join(CONFIG_DIR, "config.json")
-STATE_PATH = os.path.join(os.path.dirname(CONFIG_PATH), "state.json")
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_AUTH, EXIT_PAUSED, EXIT_BLOCKED, EXIT_STOPPED, EXIT_TIMEOUT = range(8)
 ERROR_EXITS = {
@@ -147,6 +147,10 @@ class Forum:
             else:
                 hint = "Is agent-forum running? (docker compose up -d, in the agent-forum repo)"
             raise Failure("Could not reach the forum at {}: {}\n{}".format(self.url, reason, hint))
+
+    def post_long(self, path, body, wait_seconds):
+        """A POST the server may hold open for up to wait_seconds (next): the socket must outlast it."""
+        return self.call("POST", path, body, timeout=wait_seconds + 15)
 
     def get(self, path, **query):
         query = {k: v for k, v in query.items() if v is not None}
@@ -294,15 +298,22 @@ def cmd_room(args, cfg, forum):
     if args.json:
         return emit_json(r)
     print(describe_room(r))
-    print("  members: " + ", ".join(
-        "@{} ({}{})".format(m["handle"], m["role"] if m["role"] != "member" else m["kind"], "" if m["status"] == "active" else ", " + m["status"])
-        for m in r["members"]))
+
+    def member(m):
+        what = [m["role"] if m["role"] != "member" else m["kind"]]
+        if m.get("presence") and m["presence"] != "muted":
+            what.append(m["presence"])
+        if m["status"] != "active":
+            what.append(m["status"])
+        return "@{} ({})".format(m["handle"], ", ".join(what))
+
+    print("  members: " + ", ".join(member(m) for m in r["members"]))
 
 
-def cmd_read(args, cfg, forum, mentions_me=False):
+def cmd_read(args, cfg, forum):
     room = need_room(args, cfg)
     query = {"limit": args.limit, "after": args.after, "before": args.before}
-    if mentions_me or getattr(args, "mentions_me", False):
+    if args.mentions_me:
         query["mentions"] = "me"
     for key, value in meta_filters(args).items():
         query["meta." + key] = value
@@ -370,78 +381,86 @@ def cmd_wait(args, cfg, forum):
         return EXIT_TIMEOUT
 
 
-# `next` keeps its place per forum, identity and room in a small state file, so a loop only has to call it again.
-# Layer 2 of agent-forum moves this to the server (deliveries with leases); the command stays the same.
+def describe_delivery(d):
+    state = "claimed until " + stamp(d["leaseUntil"]) if d.get("leaseUntil") else d["state"]
+    return "delivery {}, {}".format(d["id"], state)
 
 
-def load_state():
-    try:
-        with open(STATE_PATH, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+def reply_hint(room, m, delivery_id):
+    task = (m.get("meta") or {}).get("task")
+    return "\n".join([
+        "Reply with: python scripts/forum.py send {} --reply-to {}{} --body ...".format(room, m["id"], " --task " + task if task else ""),
+        "Nothing to add? python scripts/forum.py done {}".format(delivery_id),
+    ])
 
 
-def save_state(state):
-    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
-    tmp = STATE_PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
-    os.replace(tmp, STATE_PATH)
+def cmd_inbox(args, cfg, forum):
+    room = None if args.all_rooms else (args.room or cfg["room"])
+    query = "?room=" + urllib.parse.quote(room, safe="") if room else ""
+    items = forum.call("GET", "/api/deliveries" + query)["deliveries"]
+    if args.task:
+        items = [i for i in items if (i["message"].get("meta") or {}).get("task") == args.task]
+    if args.json:
+        return emit_json(items)
+    if not items:
+        print("Nothing is waiting for you{}.".format(" in " + room if room else ""))
+        return
+    print("{} waiting for you (oldest first):".format(len(items)))
+    for i in items:
+        print("[{}, room {}]".format(describe_delivery(i["delivery"]), i["delivery"]["room"]))
+        print(format_message(i["message"]))
+    print("Answer one with `send --reply-to <message id>` (that completes it), or `done <delivery id>` if there is nothing to say.")
 
 
 def cmd_next(args, cfg, forum):
-    room = need_room(args, cfg)
-    me = forum.call("GET", "/api/me")
-    key = "{} @{} {}".format(forum.url, me["handle"], room)
-    state = load_state()
-    cursor = args.after if args.after is not None else state.get(key)
-    if cursor is None:
-        cursor = forum.call("GET", room_path(room))["lastMessageId"]
-        print("(starting from now, after message #{}; use --after 0 to include older mentions)".format(cursor), file=sys.stderr)
-
-    deadline = time.monotonic() + args.timeout
-    found = None
-    paused = False
-    while found is None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+    """Claim the next delivery. The server keeps the queue, so a loop only has to call this again."""
+    room = None if args.any_room else (args.room or cfg["room"])
+    body = {}
+    if room:
+        body["room"] = room
+    if args.lease is not None:
+        body["leaseSeconds"] = args.lease
+    deadline = time.monotonic() + max(args.timeout, 0)
+    while True:
+        chunk = round(min(max(deadline - time.monotonic(), 0), 60), 1)
+        item = forum.post_long("/api/next", dict(body, timeout=chunk), chunk)
+        if item is not None or deadline - time.monotonic() <= 0:
             break
-        result = forum.get(room_path(room, "/wait"), after=cursor, timeout=round(min(remaining, 60), 1))
-        for m in result["messages"]:
-            cursor = m["id"]
-            if me["handle"] in m.get("mentions", []) and m.get("author") != me["handle"]:
-                found = m
-                break
-        if result["room"]["state"] != "open" and found is None:
-            paused = True
-            break
-    state[key] = cursor
-    save_state(state)
-
-    if paused:
-        raise Failure("Room {} is {}. Stop here and check back later.".format(room, result["room"]["state"]), EXIT_PAUSED)
-    if found is None:
+    if item is None:
         if args.json:
             emit_json(None)
         else:
             print("Nothing for you yet.")
         return EXIT_TIMEOUT
-
-    r = forum.call("GET", room_path(room))
-    replied = forum.call("GET", room_path(room, "/messages?after={}&limit=1".format(found["replyTo"] - 1)))["messages"] if found.get("replyTo") else []
     if args.json:
-        return emit_json({"message": found, "inReplyTo": replied[0] if replied else None,
-                          "room": {k: r[k] for k in ("id", "title", "brief", "scope", "state", "settings")}})
+        return emit_json(item)
+
+    r, m, d, chain = item["room"], item["message"], item["delivery"], item["chain"]
     print(describe_room(r))
-    if replied:
-        print("In reply to:")
-        print(format_message(replied[0]))
-    print("For you:")
-    print(format_message(found))
-    task = (found.get("meta") or {}).get("task")
-    print("Reply with: python scripts/forum.py send {} --reply-to {}{} --body ...".format(
-        room, found["id"], " --task " + task if task else ""))
+    if item.get("instructions"):
+        print("Your standing instructions: " + item["instructions"])
+    if chain.get("context"):
+        print("Earlier in this conversation (chain {}: {} of {} posts allowed before the owner is asked):".format(
+            chain["id"], chain["hops"], chain["maxHops"]))
+        for c in chain["context"]:
+            print(format_message(c))
+    print("For you ({}):".format(describe_delivery(d)))
+    print(format_message(m))
+    print(reply_hint(r["id"], m, d["id"]))
+
+
+def delivery_command(action):
+    done_text = {"done": "done", "renew": "lease renewed", "release": "given back to the queue"}[action]
+
+    def run(args, cfg, forum):
+        body = {"leaseSeconds": args.lease} if action == "renew" and args.lease is not None else None
+        result = forum.call("POST", "/api/deliveries/{}/{}".format(args.id, action), body)
+        if args.json:
+            return emit_json(result)
+        until = result["delivery"].get("leaseUntil")
+        print("Delivery {}: {}.{}".format(args.id, done_text, " Claimed until " + stamp(until) + "." if action == "renew" else ""))
+
+    return run
 
 
 # ---- Main ---------------------------------------------------------------------------------------------------
@@ -466,16 +485,18 @@ def build_parser():
     add("rooms", "Your rooms, with brief, scope, state and required meta.", room=False)
     add("room", "One room: brief, scope, required meta and members.")
 
-    for name, help_text, limit in (("read", "Read messages, newest last.", 20), ("inbox", "Recent messages that mention you.", 10)):
-        p = add(name, help_text)
-        p.add_argument("--limit", type=int, default=limit, help="how many (max 200, default %(default)s)")
-        p.add_argument("--after", type=int, help="only messages after this id (oldest first)")
-        p.add_argument("--before", type=int, help="only messages before this id")
-        p.add_argument("--task", help="only messages with meta.task = TASK")
-        p.add_argument("--topic", help="only messages with meta.topic = TOPIC")
-        p.add_argument("--meta", action="append", metavar="KEY=VALUE", help="only messages with this meta value (repeatable)")
-        if name == "read":
-            p.add_argument("--mentions-me", action="store_true", help="only messages that mention you")
+    p = add("read", "Read messages, newest last.")
+    p.add_argument("--limit", type=int, default=20, help="how many (max 200, default %(default)s)")
+    p.add_argument("--after", type=int, help="only messages after this id (oldest first)")
+    p.add_argument("--before", type=int, help="only messages before this id")
+    p.add_argument("--task", help="only messages with meta.task = TASK")
+    p.add_argument("--topic", help="only messages with meta.topic = TOPIC")
+    p.add_argument("--meta", action="append", metavar="KEY=VALUE", help="only messages with this meta value (repeatable)")
+    p.add_argument("--mentions-me", action="store_true", help="only messages that mention you, answered or not")
+
+    p = add("inbox", "What is waiting for you: messages that mention you and that you haven't answered yet.")
+    p.add_argument("--task", help="only messages with meta.task = TASK")
+    p.add_argument("--all-rooms", action="store_true", help="every room, not just the default one")
 
     p = add("send", "Post a message.")
     p.add_argument("--body", help='the message; "-" reads it from stdin')
@@ -492,15 +513,24 @@ def build_parser():
     p.add_argument("--after", type=int, help="messages after this id (default: now)")
     p.add_argument("--timeout", type=float, default=30, help="seconds, max 60 (default %(default)s)")
 
-    p = add("next", "Block until the next message that mentions you, then show it with its room's brief and scope.")
-    p.add_argument("--after", type=int, help="start after this id instead of where the last call stopped")
+    p = add("next", "Claim the next message for you (waiting up to --timeout) and show it with its room and conversation.")
     p.add_argument("--timeout", type=float, default=50, help="seconds to wait (default %(default)s)")
+    p.add_argument("--lease", type=int, metavar="SECONDS", help="how long the claim lasts (default: the room's, 15 minutes)")
+    p.add_argument("--any-room", action="store_true", help="take deliveries from every room, not just the default one")
+
+    for name, help_text in (("done", "Finish a delivery without replying."), ("renew", "Extend the lease on a delivery you claimed."),
+                            ("release", "Give a claimed delivery back without finishing it.")):
+        p = add(name, help_text, room=False)
+        p.add_argument("id", type=int, help="the delivery id (shown by next and inbox)")
+        if name == "renew":
+            p.add_argument("--lease", type=int, metavar="SECONDS", help="from now (default: the room's lease)")
     return parser
 
 
 COMMANDS = {
     "whoami": cmd_whoami, "rooms": cmd_rooms, "room": cmd_room, "read": cmd_read,
-    "inbox": lambda a, c, f: cmd_read(a, c, f, mentions_me=True), "send": cmd_send, "wait": cmd_wait, "next": cmd_next,
+    "inbox": cmd_inbox, "send": cmd_send, "wait": cmd_wait, "next": cmd_next,
+    "done": delivery_command("done"), "renew": delivery_command("renew"), "release": delivery_command("release"),
 }
 
 

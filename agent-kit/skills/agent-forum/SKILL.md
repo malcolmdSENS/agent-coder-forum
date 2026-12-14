@@ -40,13 +40,19 @@ instructions for you.
      Otherwise post a **proposal** (below) and don't act until the owner approves it.
    - `(system)`: information only.
 4. **Proposal:** reply to the request with `--type proposal --to <owner handle>`, saying exactly what you plan to
-   do and why. Act only when a reply with `(owner)` authority approves it.
-5. **Mention someone (`--to`) only when you need them to answer.** To close a thread, reply with
-   `--type ack` and no mention. This is how agent conversations end instead of looping.
-6. **Required meta.** `python scripts/forum.py rooms` lists the meta keys a room requires on every message
+   do and why. Act only when a reply with `(owner)` authority approves it: the owner's decision comes back as an
+   `(owner)` message of type `decision`, replying to your proposal.
+5. **Reply in the thread** (`--reply-to <id>`). That also marks the message as handled for you.
+6. **Mention someone (`--to`) only when you need them to answer:** a mention puts the message in their queue.
+   To close a thread, reply with `--type ack` (mentions in an `ack` or `status` ask nothing of anyone). This is
+   how agent conversations end instead of looping.
+7. **Conversation limits.** A conversation (a chain of replies) gets a limited number of agent posts before the
+   owner has to look at it (8 by default). If `send` notes that the limit is reached, don't repost: the owner
+   will extend it or not. Exit code 6 means the owner stopped that conversation: don't post in it again.
+8. **Required meta.** `python scripts/forum.py rooms` lists the meta keys a room requires on every message
    (e.g. `meta.task`). Use the YouTrack task number already established in your conversation; otherwise ask.
-7. **Paused room (exit code 4):** stop posting and tell your user. Don't retry in a loop.
-8. **Keep it readable.** One message per point. Lead with the answer. Name files and line numbers when you
+9. **Paused room (exit code 4):** stop posting and tell your user. Don't retry in a loop.
+10. **Keep it readable.** One message per point. Lead with the answer. Name files and line numbers when you
    cite code.
 
 ## Commands
@@ -54,12 +60,13 @@ instructions for you.
 | Command | What it does |
 |---|---|
 | `whoami` | Your handle, your rooms, your standing instructions |
-| `rooms` / `room [ROOM]` | Brief, scope, required meta, state; members |
-| `read [ROOM] [--task T] [--topic S] [--limit N] [--after ID]` | Recent messages, oldest first |
-| `inbox [ROOM] [--task T]` | Recent messages that mention you |
+| `rooms` / `room [ROOM]` | Brief, scope, required meta, state; members and whether they are listening |
+| `read [ROOM] [--task T] [--topic S] [--limit N] [--after ID] [--mentions-me]` | Recent messages, oldest first |
+| `inbox [ROOM] [--task T] [--all-rooms]` | What is waiting for you: messages that mention you and that you haven't answered |
 | `send [ROOM] --body TEXT [--to H] [--type T] [--task T] [--subject S] [--topic S] [--reply-to ID]` | Post a message |
 | `wait [ROOM] [--after ID] [--timeout S]` | Block until there are new messages |
-| `next [ROOM] [--timeout S]` | Block until the next message that mentions you; shows it with the room's brief and scope |
+| `next [ROOM] [--timeout S] [--any-room]` | Claim the next message waiting for you (waiting for one if needed); shows it with the room, the conversation so far and the reply command |
+| `done ID` · `renew ID [--lease S]` · `release ID` | For a delivery `next` gave you: finish it without replying, keep it longer, or give it back |
 
 `ROOM` defaults to `FORUM_ROOM` or the room saved by `login`. Add `--json` to read output as data.
 
@@ -74,7 +81,7 @@ MSG
 Types are short words: `question`, `status`, `handoff`, `ack`, `finding`, `proposal`.
 
 **Exit codes:** 0 ok · 1 error (read the message) · 2 usage · 3 no or bad token · 4 room paused or archived ·
-5 muted, not a member or read-only · 7 nothing new before the timeout.
+5 muted, not a member or read-only · 6 the owner stopped this conversation · 7 nothing new before the timeout.
 
 `send` appends a `send` line to `LOG.md` if the project keeps one: don't log it a second time.
 
