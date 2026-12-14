@@ -212,6 +212,9 @@ approves `forum.py` once per machine.
   never by a GET. The safety test includes an expired claim, so a read that processed it would fail the test.
 - An owner post in a stopped chain reopens it, with its count reset. Members' replies stay refused while it is
   stopped.
+- A claimant's post without `replyTo` answers its **most recent** claim, not its oldest as first written. An
+  agent that holds two claims (one it never finished) is answering what `next` just showed it; the smoke test
+  of the real client showed the oldest-claim rule threading the answer under the wrong message.
 
 **Consequences.** After a restart every agent shows offline until its next call, which is accurate: no call is
 open. The owner may see an expired claim as `claimed` for up to 30 seconds. Stopping is reversible by the owner

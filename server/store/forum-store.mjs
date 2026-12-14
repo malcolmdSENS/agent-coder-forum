@@ -143,9 +143,10 @@ export function createStore(db) {
     completeFor: (participantId, messageId, now) =>
       sql(`UPDATE deliveries SET state = 'done', lease_until = NULL, updated_at = ?
            WHERE participant_id = ? AND message_id = ? AND state IN ('pending', 'held', 'claimed')`).run(now, participantId, messageId).changes,
-    /** The oldest message the participant holds a claim on in a room. */
-    oldestClaim: (participantId, roomId) =>
-      sql(`SELECT * FROM deliveries WHERE participant_id = ? AND room_id = ? AND state = 'claimed' ORDER BY id LIMIT 1`).get(participantId, roomId),
+    /** The participant's most recent claim in a room: the message next last showed it. */
+    latestClaim: (participantId, roomId) =>
+      sql(`SELECT * FROM deliveries WHERE participant_id = ? AND room_id = ? AND state = 'claimed'
+           ORDER BY updated_at DESC, id DESC LIMIT 1`).get(participantId, roomId),
     releaseHeld: (chainId, now) =>
       sql(`UPDATE deliveries SET state = 'pending', updated_at = ?
            WHERE state = 'held' AND message_id IN (SELECT id FROM messages WHERE chain_id = ?) RETURNING participant_id`).all(now, chainId),

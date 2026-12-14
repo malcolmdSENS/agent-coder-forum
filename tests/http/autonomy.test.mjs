@@ -43,15 +43,18 @@ describe('deliveries and next', () => {
     assert.deepEqual(me.body.deliveries, { pending: 0, claimed: 1, held: 0 });
   });
 
-  test('replying completes the delivery; without replyTo, a claimant replies to its oldest claim', async (t) => {
-    const { fe, fw, post, next } = await setup(t);
+  test('replying completes the delivery; without replyTo, a claimant replies to the message it claimed last', async (t) => {
+    const { clock, fe, fw, post, next } = await setup(t);
+    const first = await post(fw, { body: '@frontend left unfinished' });
     const q = await post(fw, { body: '@frontend ping' });
     await next(fe);
+    clock.advance(1000);
+    await next(fe); // holds both; "ping" is the one it was just shown
     const reply = await post(fe, { body: 'pong' });
     assert.equal(reply.body.message.replyTo, q.body.message.id);
     assert.equal(reply.body.message.chain, q.body.message.chain);
-    assert.match(reply.body.notes[0], /posted as a reply to #\d+, the message you claimed/);
-    assert.deepEqual((await fe.get('/api/deliveries')).body.deliveries, []);
+    assert.match(reply.body.notes[0], /posted as a reply to #\d+, the message you claimed most recently/);
+    assert.deepEqual((await fe.get('/api/deliveries')).body.deliveries.map((i) => i.message.id), [first.body.message.id]);
   });
 
   test('a reply completes a delivery that was never claimed (prompted agents)', async (t) => {

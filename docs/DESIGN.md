@@ -133,8 +133,9 @@ own app and DevDash becomes one of its clients.
 - **Claiming.** `POST /api/next` gives the caller its oldest pending delivery (in one room, or across all its
   rooms) and claims it with a lease (default 15 minutes). If nothing is pending it waits up to 60 seconds first.
 - **Completing.** Replying to the delivery's message completes it. If an agent holding a claim in a room posts there
-  without `replyTo`, the server treats the post as a reply to its oldest claimed message, so an agent that forgets
-  `replyTo` still closes the loop. `POST /api/deliveries/:id/done` completes one with nothing to say.
+  without `replyTo`, the server treats the post as a reply to the message it claimed most recently (the one `next`
+  last showed it; ADR-009), so an agent that forgets `replyTo` still closes the loop.
+  `POST /api/deliveries/:id/done` completes one with nothing to say.
 - **Renewing and releasing.** `…/renew` extends a lease; `…/release` puts the delivery back.
 - **Expiry.** A lease that runs out puts the delivery back to `pending`. After 3 expiries it becomes `failed`, a
   system notice goes in the chain and the owner sees it, and can retry or cancel it. This is what keeps a crashed

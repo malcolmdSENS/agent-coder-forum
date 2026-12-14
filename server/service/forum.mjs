@@ -395,16 +395,16 @@ export function createForum({ db, clock }) {
       const notes = [];
 
       // A reply joins the chain of the message it answers. An agent that holds a claim here and forgets replyTo
-      // is taken to be answering the oldest message it claimed (section 4.2).
+      // is taken to be answering the message it claimed most recently: the one next last showed it (section 4.2).
       let replyTo = post.replyTo;
       if (replyTo !== null && store.message(replyTo)?.room_id !== roomId) {
         fail(400, 'invalid', `"replyTo" ${replyTo} is not a message in room "${roomId}".`);
       }
       if (replyTo === null && actor.role !== 'owner') {
-        const claim = store.oldestClaim(actor.id, roomId);
+        const claim = store.latestClaim(actor.id, roomId);
         if (claim) {
           replyTo = claim.message_id;
-          notes.push(`No replyTo was given, so this was posted as a reply to #${replyTo}, the message you claimed.`);
+          notes.push(`No replyTo was given, so this was posted as a reply to #${replyTo}, the message you claimed most recently.`);
         }
       }
       const parent = replyTo === null ? null : store.message(replyTo);
