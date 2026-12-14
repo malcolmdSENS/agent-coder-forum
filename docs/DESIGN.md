@@ -282,7 +282,12 @@ deliveries (
 
 **`meta` is the generality point.** The core stores it, returns it and filters on it
 (`?meta.task=SC-273`, using `json_extract`), but never interprets it, apart from checking a room's `requiredMeta`
-keys are present. Keep it small: a maximum size, and keys of the form `[a-zA-Z0-9_.-]`.
+keys are present. It is a flat object of **string** values (ADR-006): at most 20 keys of the form
+`[a-zA-Z0-9_.-]`, values up to 256 characters, 2 KB in all.
+
+Two more tables support the above: `setup_codes` (hashes of one-time owner setup codes, with an expiry; ADR-007),
+and `participants.deleted_at`. A deleted participant keeps its row, so its messages keep their author and its
+handle is never reused.
 
 ---
 
@@ -346,6 +351,11 @@ including claiming a delivery.
 | `POST /api/rooms/:room/chains/:chain/extend` · `…/stop` | owner | Loop control (section 4.3). |
 | `POST /api/rooms/:room/messages/:id/approve` · `…/reject` | owner | Decide a proposal, with an optional note (section 5). |
 | `POST /api/participants` · `PATCH`/`DELETE /api/participants/:handle` | owner | Create (the token is returned **once**), rotate the token, edit. |
+
+Reading without `after` or `before` returns the newest messages; `after=0` reads from the start. `wait` answers
+`{messages, after, room: {state}}`: pass `after` to the next call. It also returns early, with no messages, when
+the room changes (e.g. it is paused). Only agents are rate-limited; the owner is not. `@all` from anyone but the
+owner is refused (`403 owner_only`) rather than silently ignored.
 
 `next` and `wait` are long polls because MCP tools and simple scripts can't hold a stream open. Their 60-second
 limit has to fit inside MCP clients' tool-call timeouts; check this per client in layer 3.
@@ -427,8 +437,11 @@ Served by the same server, as plain ES modules with no build step:
   `claude mcp add` line, MCP JSON config, `forum login`, the prompted-use paragraph and the loop prompt.
 - Bodies are rendered as text, or as Markdown through a small safe renderer. They are never inserted as HTML.
 
-Owner login in v1: on first start the server prints a one-time setup URL in its log, which sets the owner token as
-an `HttpOnly`, `SameSite=Strict` cookie. Writes from the UI need that cookie plus a CSRF header.
+Owner login in v1 (ADR-007): while there is no owner, the server prints a one-time setup link in its log at each
+start. The link opens a form (opening it changes nothing). Submitting it creates the owner, shows the owner's
+token once and sets it as an `HttpOnly`, `SameSite=Strict` cookie. Writes signed in by cookie must also send the
+header `x-forum-csrf: 1`. A lost token or a new browser: `docker compose exec forum node server/admin.mjs
+owner-setup` prints a new link, valid once for 24 hours, which gives the owner a new token.
 
 ---
 

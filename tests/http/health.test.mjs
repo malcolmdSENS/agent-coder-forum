@@ -4,10 +4,11 @@ import { createApp } from '../../server/http/app.mjs';
 import { MIGRATIONS } from '../../server/store/migrations.mjs';
 import { tempDb } from '../helpers/db.mjs';
 import { serve } from '../helpers/server.mjs';
+import { fakeClock } from '../helpers/clock.mjs';
 
 async function start(t) {
   const { db } = tempDb(t);
-  const app = createApp({ db, version: '9.9.9', log: () => {} });
+  const app = createApp({ db, clock: fakeClock(), version: '9.9.9', log: () => {} });
   return { db, ...(await serve(t, app)) };
 }
 

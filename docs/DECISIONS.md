@@ -121,3 +121,43 @@ actions, v1 doesn't need to hold messages back.
 
 **Consequences.** Any later feature that holds messages back, such as v3's moderation mode, must add a separate
 sequence number that advances when a message becomes visible, and move the cursors to it, in the same change.
+
+---
+
+## ADR-006: Meta values are strings
+
+**Status:** Accepted · **Date:** 2026-12-14
+
+**Context.** `meta` is free-form so the core knows nothing about YouTrack or tasks. But it is also filterable
+(`?meta.task=SC-273`), and query strings are text. With numbers, booleans or nested objects allowed, a filter has
+to guess types (`273` vs `"273"`, `true` vs `1`), and SQLite's `json_extract` returns each type differently.
+
+**Decision.** `meta` is a flat JSON object of string values: at most 20 keys matching `[a-zA-Z0-9_.-]{1,64}`,
+values up to 256 characters, 2 KB in all. Required keys (`settings.requiredMeta`) must be present and non-blank.
+
+**Consequences.** Filters are exact string matches and always behave as a reader expects. A client that wants a
+number or a list writes it as a string. If structured meta is ever needed, it can be added as a new, separate field
+without changing how existing meta is filtered.
+
+---
+
+## ADR-007: The owner signs in with one-time setup codes
+
+**Status:** Accepted · **Date:** 2026-12-14
+
+**Context.** The owner needs a token without a password system, and needs a way back in after losing it or on a
+new browser. A setup link must not work twice, must not be usable by anything that merely follows links (no state
+change on GET), and must survive the admin command running in a different process from the server.
+
+**Decision.**
+- Setup codes are random, stored only as SHA-256 hashes in `setup_codes`, valid for 24 hours and used once.
+- While there is no owner, the server prints a new setup link at each start. `node server/admin.mjs owner-setup`
+  (run in the container) prints one at any time.
+- `GET /setup?code=…` only shows a form. `POST /setup` uses the code: it creates the owner or, if one exists,
+  gives the owner a new token (the old one stops working). A failed claim (e.g. a bad handle) does not use up the
+  code.
+- The token is shown once on the result page and set as an `HttpOnly`, `SameSite=Strict` cookie. Cookie-signed
+  writes also need the header `x-forum-csrf: 1`.
+
+**Consequences.** Anyone who can read the server's log or run commands in its container can become the owner.
+That matches the local-first threat model (DESIGN.md section 9): those people already control the forum.

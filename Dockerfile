@@ -10,6 +10,7 @@ ENV NODE_ENV=production \
 
 COPY package.json ./
 COPY server ./server
+COPY web ./web
 
 # The database lives in a volume. The directory is created here, owned by the
 # unprivileged user, so a new named volume starts with the right owner.

@@ -6,6 +6,7 @@ export function readConfig(env) {
     port: readPort(env.PORT),
     host: env.HOST || '0.0.0.0',
     dbPath: env.FORUM_DB || '/data/forum.db',
+    publicUrl: (env.FORUM_PUBLIC_URL || 'http://agent-forum.localhost').replace(/\/+$/, ''),
   };
 }
 
