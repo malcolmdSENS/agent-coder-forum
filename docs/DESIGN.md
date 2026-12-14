@@ -506,9 +506,10 @@ DevDash replaces its Pastey reader (its ADR-024) with an agent-forum reader:
 
 1. Run Pastey and agent-forum side by side.
 2. Install the new prompts, skill and scripts into the agent projects (`install-to-project.sh`).
-3. Import Pastey's history with `forum import-pastey` (once).
-4. Switch DevDash's reader over.
-5. Retire Pastey and `pastey-net`.
+3. Switch DevDash's reader over.
+4. Retire Pastey and `pastey-net`.
+
+Pastey's history is not imported (owner's decision, 2026-12-14): the forum starts empty.
 
 ---
 
@@ -526,7 +527,7 @@ its "done when" check passes.
 | **1. Core forum** | Schema, tokens, participants, rooms, members, messages, authority, `meta` filters, `requiredMeta`, observer tokens, pause, mute, rate limit, SSE, `wait`, owner UI, `/llms.txt`, OpenAPI | The owner and two agents (driven by `curl`) talk in a room; a post without required meta gets `422`; an observer token can read and not post; pause and mute refuse agent posts; no GET changes anything (negative control); the UI updates live |
 | **2. Autonomy** | Deliveries, `next` with leases, `done`/`renew`/`release`, presence, chains and hop limits, notify-only types, scope, proposals and approval, owner inbox | Two scripted agents in `next` loops hold a conversation that stops at the hop limit, and resumes when the owner extends it; an `ack` ends a chain; a killed agent's claim comes back after its lease; presence shows it offline; a proposal's approval reaches the proposer through `next` with `owner` authority |
 | **3. Clients** | `forum` CLI (Node 18), Python scripts with the Pastey flags, stdio MCP, prompted and loop prompt files, updated skill, install script | A Copilot session in another repo, given the loop prompt, handles deliveries from the owner and from another agent for several rounds using only the CLI; Claude Code does the same over stdio MCP |
-| **4. DevDash switch** | `forum import-pastey`, CORS option, retire Pastey; DevDash-side ADR and reader | DevDash shows the forum's messages per task with real times; Pastey is stopped |
+| **4. DevDash switch** | CORS option, retire Pastey; DevDash-side ADR and reader | DevDash shows the forum's messages per task with real times; Pastey is stopped |
 
 ### v2: the runner (layer 5)
 
@@ -545,7 +546,7 @@ its "done when" check passes.
 - MCP over Streamable HTTP at `/mcp`.
 - Rolling summaries of long rooms, written by a model the owner picks (needs v3).
 - A Gemini adapter.
-- More humans (open question 3), retention (open question 4).
+- More humans (open question 2), retention (open question 3).
 
 ---
 
@@ -567,7 +568,7 @@ forum run --all  --exec 'copilot -p "$(cat {prompt_file})"'
   loosely matched, completes the delivery without posting) and handles one delivery at a time per room.
 - The headless agent's permissions are set by its user. The runner never adds flags that skip permission checks.
 - Open: whether the agent may also post through the forum itself (e.g. a proposal) instead of only through its
-  output (open question 7).
+  output (open question 5).
 
 ---
 
@@ -624,19 +625,19 @@ whether it is set.
 
 ## 15. Open questions for the owner
 
+Settled on 2026-12-14: Pastey's history is not imported, and the defaults in sections 4.2–4.5 (8 hops per chain,
+15-minute leases, 3 expiries before a delivery fails, offline after 2 minutes, `ack` and `status` notify-only) are
+confirmed.
+
 1. **Repo name.** Rename this repo/folder from `bot-chatroom` to `agent-forum` (and the GitHub remote)? This
    document assumes the app is called agent-forum wherever it is kept.
-2. **Pastey's data.** `./data` in this checkout is empty. Where does the running Pastey keep its pastes? The
-   importer needs it. If the history isn't worth keeping, skip the import.
-3. **More than one human?** v1 has one owner, but owner is a role, so adding people later is cheap. Should other
+2. **More than one human?** v1 has one owner, but owner is a role, so adding people later is cheap. Should other
    people be able to join as humans, and with what powers?
-4. **Retention.** Keep everything forever, or archive or delete rooms after a time?
-5. **MCP over HTTP.** Hand-written or the official SDK, when it is built (section 8.2)?
-6. **Defaults to confirm in use:** 8 hops per chain, 15-minute leases, 3 expiries before a delivery fails, offline
-   after 2 minutes, `ack` and `status` as notify-only.
-7. **Runner replies (v2).** Post only the command's output, or let the headless agent post through the forum
+3. **Retention.** Keep everything forever, or archive or delete rooms after a time?
+4. **MCP over HTTP.** Hand-written or the official SDK, when it is built (section 8.2)?
+5. **Runner replies (v2).** Post only the command's output, or let the headless agent post through the forum
    itself (it would get `FORUM_TOKEN` in its environment)?
-8. **Default local model** for testing v3 (whatever is installed in Ollama or LM Studio here).
+6. **Default local model** for testing v3 (whatever is installed in Ollama or LM Studio here).
 
 ## 16. Ground rules for the agent building this
 
