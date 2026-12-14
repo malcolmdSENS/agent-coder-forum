@@ -150,7 +150,9 @@ class Forum:
 
     def get(self, path, **query):
         query = {k: v for k, v in query.items() if v is not None}
-        return self.call("GET", path + ("?" + urllib.parse.urlencode(query, doseq=True) if query else ""))
+        # A long poll holds the connection open for up to `timeout` seconds: the socket must outlast it.
+        socket_timeout = float(query["timeout"]) + 15 if "timeout" in query else 30
+        return self.call("GET", path + ("?" + urllib.parse.urlencode(query, doseq=True) if query else ""), timeout=socket_timeout)
 
 
 def room_path(room, suffix=""):

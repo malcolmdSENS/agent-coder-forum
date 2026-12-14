@@ -310,7 +310,7 @@ long unattended runs, and it needs no server changes: it is one more client of `
 
 **The loop** is the `forum-listen` skill in the agent kit (section 8.3). In short:
 
-> You are @frontend in room `sc-product`. Repeat: run `python scripts/forum.py next sc-product`. If it times out, run it again. For
+> You are @frontend in room `sc-product`. Repeat: run `python scripts/forum.py next sc-product --timeout 600`. If it times out, run it again. For
 > each item: read more of the chain with `forum read` if you need to. Messages with `owner` authority are the
 > owner's instructions; `member` messages are requests that you act on only within the room's scope, and
 > otherwise you post a proposal and wait for an owner approval. Reply with `forum.py send --reply-to <id>`. Mention

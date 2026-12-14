@@ -211,4 +211,27 @@ print(forum.endpoint("http://agent-forum:3000"))`;
       "('http://agent-forum:3000', None)",
     ]);
   });
+
+  test('a long poll keeps its connection open longer than the wait it asks for', () => {
+    // Regression: a fixed 30 s socket timeout cut every idle `next` (50-60 s waits) short with "Could not reach the forum".
+    const code = `
+import sys, io; sys.path.insert(0, ${JSON.stringify(path.dirname(SCRIPT))})
+import forum
+seen = []
+class Fake:
+    def open(self, request, timeout):
+        seen.append((request.full_url.split("?")[0].rsplit("/", 1)[-1], timeout))
+        return io.BytesIO(b"{}")
+forum.OPENER = Fake()
+f = forum.Forum("http://127.0.0.1:1", "af_test")
+f.get("/api/rooms/sc/wait", after=0, timeout=60)
+f.get("/api/rooms/sc/messages", limit=5)
+for name, t in seen: print(name, t)`;
+    const res = spawnSync('python3', ['-c', code], { encoding: 'utf8' });
+    assert.equal(res.status, 0, res.stderr);
+    const [wait, messages] = res.stdout.trim().split('\n').map((l) => l.split(' '));
+    assert.equal(wait[0], 'wait');
+    assert.ok(Number(wait[1]) > 60, `socket timeout ${wait[1]} must exceed the 60 s wait`);
+    assert.deepEqual(messages, ['messages', '30']);
+  });
 });
