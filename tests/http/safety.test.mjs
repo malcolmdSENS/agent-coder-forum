@@ -11,12 +11,16 @@ function snapshot(db) {
 }
 
 test('no GET route changes the database', async (t) => {
-  const { db, owner, participant, room } = await startForum(t);
-  await participant('frontend');
+  const { db, clock, owner, participant, room } = await startForum(t);
+  const fe = await participant('frontend');
   await room('sc', { members: ['frontend'] });
   await owner.post('/api/rooms/sc/messages', { body: 'hello @frontend' });
+  await owner.post('/api/rooms/sc/messages', { body: 'and again @frontend' });
+  await fe.post('/api/next', { timeout: 0 });
+  clock.advance(60 * 60 * 1000); // an expired claim: reading must not be what processes it
 
   const fill = (path) => path.replace(':room', 'sc').replace(':handle', 'frontend');
+  const readers = [owner, fe];
   const gets = ROUTES.filter((r) => r.method === 'GET').map((r) => fill(r.path));
   assert.ok(gets.length >= 7, 'there are GET routes to check');
 
@@ -24,8 +28,10 @@ test('no GET route changes the database', async (t) => {
   for (const path of gets) {
     const url = path.endsWith('/wait') ? `${path}?timeout=0` : path;
     if (path.endsWith('/stream')) continue; // a stream never ends; it only reads (covered in live.test.mjs)
-    const res = await owner.get(url);
-    assert.ok(res.status < 400, `${url}: ${res.status} ${res.text}`);
+    for (const who of readers) {
+      const res = await who.get(url);
+      if (who === owner || !['/api/participants', '/api/attention'].includes(path)) assert.ok(res.status < 400, `${url}: ${res.status} ${res.text}`);
+    }
   }
   for (const path of ['/', '/health', '/llms.txt', '/api/openapi.json', '/setup?code=whatever']) await owner.get(path);
   assert.equal(snapshot(db), before, 'a GET changed the database');

@@ -75,17 +75,23 @@ export function createStore(db) {
     // Messages
     insertMessage: (m) =>
       Number(
-        sql(`INSERT INTO messages (room_id, author_id, authority, body, type, mentions, reply_to, meta, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-          m.roomId, m.authorId, m.authority, m.body, m.type, m.mentions, m.replyTo, m.meta, m.createdAt,
+        sql(`INSERT INTO messages (room_id, chain_id, author_id, authority, body, type, mentions, reply_to, meta, decision, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          m.roomId, m.chainId, m.authorId, m.authority, m.body, m.type, m.mentions, m.replyTo, m.meta, m.decision ?? null, m.createdAt,
         ).lastInsertRowid,
       ),
+    setDecision: (id, decision) => sql('UPDATE messages SET decision = ? WHERE id = ?').run(decision, id),
+    pendingProposals: () => sql(`SELECT * FROM messages WHERE decision = 'pending' ORDER BY id`).all(),
+    /** The last `limit` messages of a chain before message `beforeId`, oldest first. */
+    chainBefore: (chainId, beforeId, limit) =>
+      sql('SELECT * FROM messages WHERE chain_id = ? AND id < ? ORDER BY id DESC LIMIT ?').all(chainId, beforeId, limit).reverse(),
     message: (id) => sql('SELECT * FROM messages WHERE id = ?').get(id),
     lastMessageId: (roomId) => sql('SELECT coalesce(max(id), 0) AS id FROM messages WHERE room_id = ?').get(roomId).id,
     /** A page of a room's messages, oldest first. Forward from `after`, else the newest before `before` (or overall). */
-    messages(roomId, { after = null, before = null, limit, mentionsOf = null, meta = {} }) {
+    messages(roomId, { after = null, before = null, limit, mentionsOf = null, chainId = null, meta = {} }) {
       const where = ['room_id = ?'];
       const params = [roomId];
+      if (chainId !== null) where.push('chain_id = ?'), params.push(chainId);
       if (after !== null) where.push('id > ?'), params.push(after);
       if (before !== null) where.push('id < ?'), params.push(before);
       if (mentionsOf !== null) {
@@ -104,6 +110,66 @@ export function createStore(db) {
       const page = rows.slice(0, limit);
       return { rows: forward ? page : page.reverse(), hasMore };
     },
+
+    // Chains
+    chain: (id) => sql('SELECT * FROM chains WHERE id = ?').get(id),
+    insertChain: (c) =>
+      Number(sql('INSERT INTO chains (room_id, hops, max_hops, state, created_at) VALUES (?, 0, ?, ?, ?)').run(c.roomId, c.maxHops, 'open', c.createdAt).lastInsertRowid),
+    updateChain: (id, c) => sql('UPDATE chains SET hops = ?, max_hops = ?, state = ? WHERE id = ?').run(c.hops, c.maxHops, c.state, id),
+    waitingChains: () => sql(`SELECT * FROM chains WHERE state = 'waiting' ORDER BY id`).all(),
+    lastInChain: (chainId) => sql('SELECT * FROM messages WHERE chain_id = ? ORDER BY id DESC LIMIT 1').get(chainId),
+
+    // Deliveries
+    insertDelivery: (d) =>
+      sql(`INSERT INTO deliveries (room_id, participant_id, message_id, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (participant_id, message_id) DO NOTHING`).run(d.roomId, d.participantId, d.messageId, d.state, d.now, d.now),
+    delivery: (id) => sql('SELECT * FROM deliveries WHERE id = ?').get(id),
+    /** The participant's oldest pending delivery in open rooms where it is an active member (optionally one room). */
+    nextPending: (participantId, roomId) =>
+      sql(`SELECT d.* FROM deliveries d
+           JOIN rooms r ON r.id = d.room_id AND r.state = 'open'
+           JOIN memberships m ON m.room_id = d.room_id AND m.participant_id = d.participant_id AND m.status = 'active'
+           WHERE d.participant_id = ? AND d.state = 'pending' AND (? IS NULL OR d.room_id = ?)
+           ORDER BY d.id LIMIT 1`).get(participantId, roomId, roomId),
+    claim: (id, leaseUntil, now) =>
+      sql(`UPDATE deliveries SET state = 'claimed', lease_until = ?, attempts = attempts + 1, updated_at = ? WHERE id = ?`).run(leaseUntil, now, id),
+    renew: (id, leaseUntil, now) => sql('UPDATE deliveries SET lease_until = ?, updated_at = ? WHERE id = ?').run(leaseUntil, now, id),
+    setDeliveryState: (id, state, now) =>
+      sql(`UPDATE deliveries SET state = ?, lease_until = NULL, updated_at = ? WHERE id = ?`).run(state, now, id),
+    release: (id, now) =>
+      sql(`UPDATE deliveries SET state = 'pending', lease_until = NULL, attempts = max(attempts - 1, 0), updated_at = ? WHERE id = ?`).run(now, id),
+    retry: (id, now) => sql(`UPDATE deliveries SET state = 'pending', lease_until = NULL, attempts = 0, updated_at = ? WHERE id = ?`).run(now, id),
+    /** Completes the participant's open deliveries for a message (it replied to it). Returns how many. */
+    completeFor: (participantId, messageId, now) =>
+      sql(`UPDATE deliveries SET state = 'done', lease_until = NULL, updated_at = ?
+           WHERE participant_id = ? AND message_id = ? AND state IN ('pending', 'held', 'claimed')`).run(now, participantId, messageId).changes,
+    /** The oldest message the participant holds a claim on in a room. */
+    oldestClaim: (participantId, roomId) =>
+      sql(`SELECT * FROM deliveries WHERE participant_id = ? AND room_id = ? AND state = 'claimed' ORDER BY id LIMIT 1`).get(participantId, roomId),
+    releaseHeld: (chainId, now) =>
+      sql(`UPDATE deliveries SET state = 'pending', updated_at = ?
+           WHERE state = 'held' AND message_id IN (SELECT id FROM messages WHERE chain_id = ?) RETURNING participant_id`).all(now, chainId),
+    cancelChain: (chainId, now) =>
+      sql(`UPDATE deliveries SET state = 'cancelled', lease_until = NULL, updated_at = ?
+           WHERE state IN ('pending', 'held', 'claimed') AND message_id IN (SELECT id FROM messages WHERE chain_id = ?) RETURNING participant_id`).all(now, chainId),
+    /** Cancels a participant's open deliveries, in one room or (roomId null) everywhere. */
+    cancelFor: (participantId, roomId, now) =>
+      sql(`UPDATE deliveries SET state = 'cancelled', lease_until = NULL, updated_at = ?
+           WHERE participant_id = ? AND state IN ('pending', 'held', 'claimed') AND (? IS NULL OR room_id = ?)`).run(now, participantId, roomId, roomId).changes,
+    expiredClaims: (now) => sql(`SELECT * FROM deliveries WHERE state = 'claimed' AND lease_until <= ? ORDER BY id`).all(now),
+    /** A participant's open deliveries (pending, held, claimed), oldest first, optionally in one room. */
+    openDeliveries: (participantId, roomId) =>
+      sql(`SELECT * FROM deliveries WHERE participant_id = ? AND state IN ('pending', 'held', 'claimed')
+           AND (? IS NULL OR room_id = ?) ORDER BY id`).all(participantId, roomId, roomId),
+    countDeliveries: (participantId, roomId, state) =>
+      sql('SELECT count(*) AS n FROM deliveries WHERE participant_id = ? AND (? IS NULL OR room_id = ?) AND state = ?').get(participantId, roomId, roomId, state).n,
+    /** Claims whose lease has not run out (expired ones are swept on the next write; GETs change nothing). */
+    liveClaims: (participantId, roomId, now) =>
+      sql(`SELECT count(*) AS n FROM deliveries WHERE participant_id = ? AND (? IS NULL OR room_id = ?)
+           AND state = 'claimed' AND lease_until > ?`).get(participantId, roomId, roomId, now).n,
+    failedDeliveries: () => sql(`SELECT * FROM deliveries WHERE state = 'failed' ORDER BY id`).all(),
+    heldCount: (chainId) =>
+      sql(`SELECT count(*) AS n FROM deliveries WHERE state = 'held' AND message_id IN (SELECT id FROM messages WHERE chain_id = ?)`).get(chainId).n,
 
     // Owner setup codes
     insertSetupCode: (hash, expiresAt) => sql('INSERT INTO setup_codes (code_hash, expires_at) VALUES (?, ?)').run(hash, expiresAt),

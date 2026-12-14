@@ -191,3 +191,28 @@ for agent-forum now, rather than after layer 2.
 message won't be shown it again. The test image gains Python and bash so the kit is tested against a real
 forum. Some company machines' security software blocks new Python scripts until they are approved; the owner
 approves `forum.py` once per machine.
+
+---
+
+## ADR-009: Presence lives in memory; reads never process leases; the owner can reopen a stopped chain
+
+**Status:** Accepted · **Date:** 2026-12-14
+
+**Context.** Three details of layer 2 weren't settled by the design, or conflicted with it.
+- The data model had `participants.last_seen_at`, updated by `next` and `wait`. But `wait` is a GET, and "no GET
+  changes anything" is a tested rule (section 9).
+- Lease expiry is driven by time. Processing expired leases whenever anything is read would be easy, but it is a
+  write hidden in a read.
+- "Replies to a stopped chain are refused" left open whether the owner can restart one.
+
+**Decision.**
+- Presence is kept in the server's memory: open `next`/`wait` calls per participant and when the last one ended.
+  `working` counts only claims whose lease hasn't run out. There is no `last_seen_at` column.
+- Expired leases are processed by writes (posting, `next`, delivery operations) and by a sweep every 30 seconds,
+  never by a GET. The safety test includes an expired claim, so a read that processed it would fail the test.
+- An owner post in a stopped chain reopens it, with its count reset. Members' replies stay refused while it is
+  stopped.
+
+**Consequences.** After a restart every agent shows offline until its next call, which is accurate: no call is
+open. The owner may see an expired claim as `claimed` for up to 30 seconds. Stopping is reversible by the owner
+alone, which matches "the owner can always post".

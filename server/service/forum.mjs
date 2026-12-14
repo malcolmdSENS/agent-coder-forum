@@ -2,6 +2,9 @@
 // may do this, applies the core rules and uses the store. The HTTP API, the
 // MCP server and the CLI are all layers over these (DESIGN.md section 8).
 import { EventEmitter } from 'node:events';
+import {
+  AUTONOMY, chainAfterExtend, chainAfterPost, checkLeaseSeconds, deliveryStateFor, leaseExpiry, presenceOf,
+} from '../core/autonomy.mjs';
 import { fail } from '../core/errors.mjs';
 import {
   DEFAULT_SETTINGS, LIMITS, authorityOf, checkHandle, checkKeys, checkPost, checkRoomId, checkText,
@@ -25,6 +28,8 @@ export function createForum({ db, clock }) {
     handle: p.handle, name: p.name, kind: p.kind, role: p.role, instructions: p.instructions, createdAt: iso(p.created_at),
   });
 
+  const roomInfo = (r) => ({ id: r.id, title: r.title, brief: r.brief, scope: r.scope, state: r.state });
+
   const roomView = (r) => ({
     id: r.id, title: r.title, brief: r.brief, scope: r.scope, state: r.state,
     settings: { ...DEFAULT_SETTINGS, ...JSON.parse(r.settings) },
@@ -43,12 +48,37 @@ export function createForum({ db, clock }) {
       type: m.type,
       mentions: JSON.parse(m.mentions).map((id) => store.participantById(id)?.handle).filter(Boolean),
       replyTo: m.reply_to,
+      chain: m.chain_id,
       meta: JSON.parse(m.meta),
+      decision: m.decision,
       createdAt: iso(m.created_at),
     };
   }
 
-  const memberView = (m) => ({ handle: m.handle, name: m.name, kind: m.kind, role: m.role, status: m.status });
+  const chainView = (c) => ({ id: c.id, room: c.room_id, hops: c.hops, maxHops: c.max_hops, state: c.state });
+  const toChain = (c) => ({ hops: c.hops, maxHops: c.max_hops, state: c.state });
+
+  const deliveryView = (d) => ({
+    id: d.id, room: d.room_id, participant: store.participantById(d.participant_id)?.handle ?? null, message: d.message_id,
+    state: d.state, leaseUntil: d.lease_until === null ? null : iso(d.lease_until), attempts: d.attempts, createdAt: iso(d.created_at),
+  });
+
+  // Presence is kept in memory (ADR-009): open next/wait calls and when the last one ended, per participant.
+  const polls = new Map();
+  const pollState = (id) => polls.get(id) ?? { open: 0, lastAt: null };
+
+  function presence(m, roomId) {
+    if (m.role === 'owner') return null;
+    const { open, lastAt } = pollState(m.id);
+    return presenceOf({
+      status: m.status, polls: open, lastPollAt: lastAt, now: clock.now(),
+      claimed: store.liveClaims(m.id, roomId, clock.now()),
+    });
+  }
+
+  const memberView = (m, roomId) => ({
+    handle: m.handle, name: m.name, kind: m.kind, role: m.role, status: m.status, presence: presence(m, roomId),
+  });
 
   // ---- Access ---------------------------------------------------------------
 
@@ -74,7 +104,83 @@ export function createForum({ db, clock }) {
   }
 
   const emit = (roomId, event) => events.emit(`room:${roomId}`, event);
-  const emitMembers = (roomId) => emit(roomId, { type: 'members', members: store.members(roomId).map(memberView) });
+  const emitMembers = (roomId) => emit(roomId, { type: 'members', members: store.members(roomId).map((m) => memberView(m, roomId)) });
+  const emitAttention = (roomId) => emit(roomId, { type: 'attention' });
+  /** Wakes the participants' open `next` calls so they look again. */
+  const wake = (ids) => {
+    for (const id of new Set(ids)) events.emit(`participant:${id}`);
+  };
+
+  /** Resolves after `ms`, on the event `key`, or when `signal` aborts, whichever is first. */
+  function waitFor(key, ms, signal) {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        events.off(key, done);
+        signal?.removeEventListener('abort', done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      events.on(key, done);
+      signal?.addEventListener('abort', done, { once: true });
+    });
+  }
+
+  function pollStart(actor) {
+    const before = pollState(actor.id);
+    polls.set(actor.id, { open: before.open + 1, lastAt: clock.now() });
+    const wasListening = before.open > 0 || (before.lastAt !== null && clock.now() - before.lastAt < AUTONOMY.presenceWindowMs);
+    if (!wasListening) for (const r of store.roomsOf(actor.id)) emitMembers(r.id);
+  }
+
+  function pollEnd(actor) {
+    const s = pollState(actor.id);
+    polls.set(actor.id, { open: Math.max(0, s.open - 1), lastAt: clock.now() });
+  }
+
+  /** Posts a system notice in a chain. System notices count no hops and notify nobody. */
+  function postSystem(roomId, chainId, replyTo, body) {
+    const id = store.insertMessage({
+      roomId, chainId, authorId: null, authority: 'system', body, type: 'notice', mentions: '[]', replyTo, meta: '{}', createdAt: clock.now(),
+    });
+    emit(roomId, { type: 'message', message: messageView(store.message(id)) });
+  }
+
+  function ownDelivery(actor, id) {
+    const d = store.delivery(id);
+    if (!d || d.participant_id !== actor.id) fail(404, 'not_found', `You have no delivery ${id}.`);
+    return d;
+  }
+
+  function anyDelivery(id) {
+    const d = store.delivery(id);
+    if (!d) fail(404, 'not_found', `There is no delivery ${id}.`);
+    return d;
+  }
+
+  const GONE = {
+    done: 'This delivery is already done.',
+    cancelled: 'This delivery was cancelled: the owner stopped its chain, or muted or removed you. Call next for the next one.',
+    failed: 'This delivery failed after too many expired leases. The owner can retry it.',
+    pending: 'Your lease on this delivery ran out, so it went back in the queue. Call next to claim it again.',
+    held: 'This delivery is held until the owner extends its chain.',
+  };
+
+  /** A claimed delivery as a self-contained item for an agent: message, room, instructions and recent chain. */
+  function itemView(d) {
+    const m = store.message(d.message_id);
+    const chain = store.chain(m.chain_id);
+    const p = store.participantById(d.participant_id);
+    return {
+      delivery: deliveryView(d),
+      message: messageView(m),
+      room: roomInfo(store.room(d.room_id)),
+      instructions: p.instructions,
+      chain: { ...chainView(chain), context: store.chainBefore(m.chain_id, m.id, AUTONOMY.chainContext).map(messageView) },
+    };
+  }
+
+  const openItem = (d) => ({ delivery: deliveryView(d), message: messageView(store.message(d.message_id)) });
 
   // ---- Operations -------------------------------------------------------------
 
@@ -92,6 +198,11 @@ export function createForum({ db, clock }) {
           id: r.id, title: r.title, state: r.state,
           membership: store.membership(r.id, actor.id)?.status ?? null,
         })),
+        deliveries: {
+          pending: store.countDeliveries(actor.id, null, 'pending'),
+          claimed: store.countDeliveries(actor.id, null, 'claimed'),
+          held: store.countDeliveries(actor.id, null, 'held'),
+        },
       };
     },
 
@@ -174,8 +285,13 @@ export function createForum({ db, clock }) {
       store.transaction(() => {
         store.updateParticipant(p.id, { tokenHash: null, deletedAt: clock.now() });
         store.removeFromAllRooms(p.id);
+        store.cancelFor(p.id, null, clock.now());
       });
-      for (const r of rooms) emitMembers(r.id);
+      wake([p.id]);
+      for (const r of rooms) {
+        emitMembers(r.id);
+        emitAttention(r.id);
+      }
       return { deleted: p.handle };
     },
 
@@ -183,7 +299,11 @@ export function createForum({ db, clock }) {
 
     listRooms(actor) {
       const rows = actor.role === 'owner' ? store.rooms() : store.roomsOf(actor.id);
-      return rows.map((r) => ({ ...roomView(r), membership: store.membership(r.id, actor.id)?.status ?? null }));
+      return rows.map((r) => ({
+        ...roomView(r),
+        membership: store.membership(r.id, actor.id)?.status ?? null,
+        deliveries: { pending: store.countDeliveries(actor.id, r.id, 'pending'), claimed: store.countDeliveries(actor.id, r.id, 'claimed') },
+      }));
     },
 
     createRoom(actor, input) {
@@ -204,7 +324,7 @@ export function createForum({ db, clock }) {
 
     getRoom(actor, roomId) {
       const { room } = access(actor, roomId);
-      return { ...room, members: store.members(roomId).map(memberView) };
+      return { ...room, members: store.members(roomId).map((m) => memberView(m, roomId)) };
     },
 
     updateRoom(actor, roomId, input) {
@@ -221,6 +341,7 @@ export function createForum({ db, clock }) {
       store.updateRoom(roomId, { title, brief, scope, state: input.state, settings });
       const updated = roomView(store.room(roomId));
       emit(roomId, { type: 'room', room: updated });
+      if (input.state !== undefined) wake(store.members(roomId).map((m) => m.id));
       return api.getRoom(actor, roomId);
     },
 
@@ -242,8 +363,13 @@ export function createForum({ db, clock }) {
       if (p.role === 'owner') fail(400, 'invalid', 'The owner cannot be muted or removed.');
       const current = store.membership(roomId, p.id);
       if (!current || current.status === 'removed') fail(404, 'not_found', `@${handle} is not a member of room "${roomId}".`);
-      store.setMembership(roomId, p.id, status);
+      store.transaction(() => {
+        store.setMembership(roomId, p.id, status);
+        if (status !== 'active') store.cancelFor(p.id, roomId, clock.now());
+      });
+      wake([p.id]);
       emitMembers(roomId);
+      emitAttention(roomId);
       return api.getRoom(actor, roomId);
     },
 
@@ -253,23 +379,41 @@ export function createForum({ db, clock }) {
       access(actor, roomId);
       const q = parseMessageQuery(params);
       const { rows, hasMore } = store.messages(roomId, {
-        after: q.after, before: q.before, limit: q.limit, mentionsOf: q.mentionsMe ? actor.id : null, meta: q.meta,
+        after: q.after, before: q.before, limit: q.limit, mentionsOf: q.mentionsMe ? actor.id : null, chainId: q.chain, meta: q.meta,
       });
       return { messages: rows.map(messageView), hasMore };
     },
 
     postMessage(actor, roomId, input) {
+      api.sweep();
       const { room, membership } = access(actor, roomId);
       const refusal = postRefusal(room, actor, membership);
       if (refusal) throw refusal;
       const post = checkPost(input, room.settings);
+      const authority = authorityOf(actor);
+      const now = clock.now();
+      const notes = [];
 
-      if (post.replyTo !== null && store.message(post.replyTo)?.room_id !== roomId) {
-        fail(400, 'invalid', `"replyTo" ${post.replyTo} is not a message in room "${roomId}".`);
+      // A reply joins the chain of the message it answers. An agent that holds a claim here and forgets replyTo
+      // is taken to be answering the oldest message it claimed (section 4.2).
+      let replyTo = post.replyTo;
+      if (replyTo !== null && store.message(replyTo)?.room_id !== roomId) {
+        fail(400, 'invalid', `"replyTo" ${replyTo} is not a message in room "${roomId}".`);
       }
+      if (replyTo === null && actor.role !== 'owner') {
+        const claim = store.oldestClaim(actor.id, roomId);
+        if (claim) {
+          replyTo = claim.message_id;
+          notes.push(`No replyTo was given, so this was posted as a reply to #${replyTo}, the message you claimed.`);
+        }
+      }
+      const parent = replyTo === null ? null : store.message(replyTo);
+      const chainRow = parent?.chain_id ? store.chain(parent.chain_id) : null;
+      const chain = chainAfterPost(
+        chainRow ? toChain(chainRow) : { hops: 0, maxHops: room.settings.maxChainHops, state: 'open' }, authority,
+      );
 
       const members = store.members(roomId);
-      const notes = [];
       const mentionIds = [];
       const add = (m) => {
         if (m.id !== actor.id && !mentionIds.includes(m.id)) mentionIds.push(m.id);
@@ -298,21 +442,267 @@ export function createForum({ db, clock }) {
         }
       }
 
-      const id = store.insertMessage({
-        roomId, authorId: actor.id, authority: authorityOf(actor), body: post.body, type: post.type,
-        mentions: JSON.stringify(mentionIds), replyTo: post.replyTo, meta: JSON.stringify(post.meta), createdAt: clock.now(),
+      const { id, chainId, released, delivered, completed } = store.transaction(() => {
+        const chainId = chainRow ? chainRow.id : store.insertChain({ roomId, maxHops: room.settings.maxChainHops, createdAt: now });
+        store.updateChain(chainId, chain);
+        const id = store.insertMessage({
+          roomId, chainId, authorId: actor.id, authority, body: post.body, type: post.type, mentions: JSON.stringify(mentionIds),
+          replyTo, meta: JSON.stringify(post.meta), decision: post.type === 'proposal' && authority === 'member' ? 'pending' : null,
+          createdAt: now,
+        });
+        const completed = replyTo === null ? 0 : store.completeFor(actor.id, replyTo, now);
+        const released = chain.released ? store.releaseHeld(chainId, now).map((r) => r.participant_id) : [];
+        const delivered = [];
+        for (const pid of mentionIds) {
+          const m = members.find((x) => x.id === pid);
+          const state = deliveryStateFor(m, { type: post.type, hold: chain.hold, settings: room.settings });
+          if (state) {
+            store.insertDelivery({ roomId, participantId: pid, messageId: id, state, now });
+            delivered.push({ m, state });
+          }
+        }
+        return { id, chainId, released, delivered, completed };
       });
+
+      const held = delivered.filter((d) => d.state === 'held').map((d) => `@${d.m.handle}`);
+      if (held.length) {
+        notes.push(`This conversation has reached its limit of ${chain.maxHops} posts without the owner, so ${held.join(', ')} ` +
+          'will get this when the owner extends it. Wait for the owner; don\'t repost.');
+      }
+      for (const { m, state } of delivered) {
+        if (state === 'pending' && m.kind === 'agent' && presence(m, roomId) === 'offline') {
+          notes.push(`@${m.handle} is offline; it will see this when it next checks.`);
+        }
+      }
+
       const message = messageView(store.message(id));
       emit(roomId, { type: 'message', message });
-      return { message, notes };
+      wake([...released, ...delivered.filter((d) => d.state === 'pending').map((d) => d.m.id)]);
+      if (completed || delivered.length || released.length || chain.state !== 'open' || message.decision) emitAttention(roomId);
+      if (completed) emitMembers(roomId);
+      return { message, chain: chainView(store.chain(chainId)), notes };
+    },
+
+    // Deliveries (sections 4.2 and 4.5) -------------------------------------------
+
+    /** Expired leases go back in the queue, or fail after too many attempts (with a notice in the chain). */
+    sweep() {
+      const now = clock.now();
+      const expired = store.expiredClaims(now);
+      if (!expired.length) return;
+      for (const d of expired) {
+        const state = leaseExpiry(d);
+        store.setDeliveryState(d.id, state, now);
+        if (state === 'failed') {
+          const m = store.message(d.message_id);
+          const who = store.participantById(d.participant_id)?.handle;
+          postSystem(d.room_id, m.chain_id, m.id,
+            `@${who} claimed #${m.id} ${d.attempts} times without finishing it, so it is marked failed. The owner can retry or cancel it.`);
+        } else {
+          wake([d.participant_id]);
+        }
+        emitMembers(d.room_id);
+        emitAttention(d.room_id);
+      }
+    },
+
+    /**
+     * Claims the actor's oldest pending delivery (in one room, or any), waiting up to timeoutMs for one. Resolves to
+     * the item, to null when none arrived in time, or to undefined if `signal` aborted.
+     */
+    async next(actor, { room: roomId = null, timeoutMs, leaseSeconds, signal }) {
+      if (actor.role === 'observer') fail(403, 'read_only', 'Your token is read-only (observer): it gets no deliveries.');
+      if (actor.role === 'owner') fail(400, 'invalid', "The owner's deliveries are the inbox in the web UI (GET /api/deliveries); next is for agents.");
+      if (leaseSeconds !== undefined) checkLeaseSeconds(leaseSeconds, 0);
+      if (roomId !== null) access(actor, roomId);
+      const deadline = Date.now() + timeoutMs;
+      pollStart(actor);
+      try {
+        for (;;) {
+          if (signal?.aborted) return undefined;
+          api.sweep();
+          const self = store.participantById(actor.id);
+          if (!self || self.deleted_at !== null) fail(401, 'unauthorized', 'This participant was deleted.');
+          if (roomId !== null) {
+            const { room, membership } = access(self, roomId);
+            const refusal = postRefusal(room, self, membership);
+            if (refusal) throw refusal;
+          }
+          const d = store.nextPending(actor.id, roomId);
+          if (d) {
+            const settings = roomView(store.room(d.room_id)).settings;
+            const lease = checkLeaseSeconds(leaseSeconds, settings.leaseSeconds);
+            const now = clock.now();
+            store.claim(d.id, now + lease * 1000, now);
+            emitMembers(d.room_id);
+            emitAttention(d.room_id);
+            return itemView(store.delivery(d.id));
+          }
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) return null;
+          await waitFor(`participant:${actor.id}`, remaining, signal);
+        }
+      } finally {
+        pollEnd(actor);
+      }
+    },
+
+    /** The actor's open deliveries (for the owner: its inbox), oldest first. */
+    listDeliveries(actor, { room = null } = {}) {
+      if (room !== null) access(actor, room);
+      return { deliveries: store.openDeliveries(actor.id, room).map(openItem) };
+    },
+
+    /** Completes one of the actor's deliveries without replying ("nothing to add", or the owner dismissing it). */
+    finishDelivery(actor, id) {
+      api.sweep();
+      const d = ownDelivery(actor, id);
+      if (d.state === 'done') return { delivery: deliveryView(d) };
+      if (!['pending', 'held', 'claimed'].includes(d.state)) fail(409, 'not_open', GONE[d.state]);
+      store.setDeliveryState(d.id, 'done', clock.now());
+      emitMembers(d.room_id);
+      emitAttention(d.room_id);
+      return { delivery: deliveryView(store.delivery(id)) };
+    },
+
+    renewDelivery(actor, id, input = {}) {
+      api.sweep();
+      checkKeys(input, ['leaseSeconds'], '{"leaseSeconds"?: 900}');
+      const d = ownDelivery(actor, id);
+      if (d.state !== 'claimed') fail(409, 'not_claimed', GONE[d.state]);
+      const lease = checkLeaseSeconds(input.leaseSeconds, roomView(store.room(d.room_id)).settings.leaseSeconds);
+      store.renew(d.id, clock.now() + lease * 1000, clock.now());
+      return { delivery: deliveryView(store.delivery(id)) };
+    },
+
+    releaseDelivery(actor, id) {
+      api.sweep();
+      const d = ownDelivery(actor, id);
+      if (d.state !== 'claimed') fail(409, 'not_claimed', GONE[d.state]);
+      store.release(d.id, clock.now());
+      wake([actor.id]);
+      emitMembers(d.room_id);
+      emitAttention(d.room_id);
+      return { delivery: deliveryView(store.delivery(id)) };
+    },
+
+    /** Owner: put a failed delivery back in the queue, with its attempts reset. */
+    retryDelivery(actor, id) {
+      requireOwner(actor);
+      const d = anyDelivery(id);
+      if (d.state !== 'failed') fail(409, 'not_failed', 'Only a failed delivery can be retried.');
+      store.retry(d.id, clock.now());
+      wake([d.participant_id]);
+      emitAttention(d.room_id);
+      return { delivery: deliveryView(store.delivery(id)) };
+    },
+
+    /** Owner: cancel any delivery that is still open or failed. */
+    cancelDelivery(actor, id) {
+      requireOwner(actor);
+      const d = anyDelivery(id);
+      if (!['pending', 'held', 'claimed', 'failed'].includes(d.state)) fail(409, 'not_open', GONE[d.state]);
+      store.setDeliveryState(d.id, 'cancelled', clock.now());
+      emitMembers(d.room_id);
+      emitAttention(d.room_id);
+      return { delivery: deliveryView(store.delivery(id)) };
+    },
+
+    // The owner's controls (sections 4.3, 4.4 and 5) ------------------------------
+
+    /** What needs the owner: its inbox, chains waiting at their hop limit, proposals and failed deliveries. */
+    attention(actor, { room = null } = {}) {
+      requireOwner(actor);
+      if (room !== null) access(actor, room);
+      const inRoom = (roomId) => room === null || roomId === room;
+      return {
+        inbox: store.openDeliveries(actor.id, room).map(openItem),
+        chains: store.waitingChains().filter((c) => inRoom(c.room_id)).map((c) => ({
+          ...chainView(c), held: store.heldCount(c.id), last: messageView(store.lastInChain(c.id)),
+        })),
+        proposals: store.pendingProposals().filter((m) => inRoom(m.room_id)).map(messageView),
+        failed: store.failedDeliveries().filter((d) => inRoom(d.room_id)).map(openItem),
+      };
+    },
+
+    extendChain(actor, roomId, chainId, input = {}) {
+      requireOwner(actor);
+      const { room } = access(actor, roomId);
+      checkKeys(input, ['hops'], '{"hops"?: 8}');
+      const c = store.chain(chainId);
+      if (!c || c.room_id !== roomId) fail(404, 'not_found', `There is no chain ${chainId} in room "${roomId}".`);
+      const more = input.hops ?? room.settings.maxChainHops;
+      const next = chainAfterExtend(toChain(c), more);
+      const released = store.transaction(() => {
+        store.updateChain(c.id, next);
+        return store.releaseHeld(c.id, clock.now()).map((r) => r.participant_id);
+      });
+      postSystem(roomId, c.id, store.lastInChain(c.id).id, `The owner allowed ${more} more posts in this conversation.`);
+      wake(released);
+      emitAttention(roomId);
+      return { chain: chainView(store.chain(c.id)), released: released.length };
+    },
+
+    stopChain(actor, roomId, chainId) {
+      requireOwner(actor);
+      access(actor, roomId);
+      const c = store.chain(chainId);
+      if (!c || c.room_id !== roomId) fail(404, 'not_found', `There is no chain ${chainId} in room "${roomId}".`);
+      const cancelled = store.transaction(() => {
+        store.updateChain(c.id, { ...toChain(c), state: 'stopped' });
+        return store.cancelChain(c.id, clock.now()).length;
+      });
+      postSystem(roomId, c.id, store.lastInChain(c.id).id, 'The owner stopped this conversation. Replies to it are refused.');
+      emitMembers(roomId);
+      emitAttention(roomId);
+      return { chain: chainView(store.chain(c.id)), cancelled };
+    },
+
+    /**
+     * Approve or reject a proposal. The decision is posted in its chain as an owner message mentioning the proposer,
+     * so it reaches the proposer through next with owner authority (section 5).
+     */
+    decideProposal(actor, roomId, messageId, decision, input = {}) {
+      requireOwner(actor);
+      access(actor, roomId);
+      checkKeys(input, ['note'], '{"note"?: "..."}');
+      const note = checkText(input.note ?? '', 'note', LIMITS.textChars);
+      const m = store.message(messageId);
+      if (!m || m.room_id !== roomId) fail(404, 'not_found', `There is no message ${messageId} in room "${roomId}".`);
+      if (m.decision !== 'pending') fail(409, 'not_pending', `Message #${messageId} is not a proposal waiting for a decision.`);
+      const proposer = store.participantById(m.author_id);
+      const verdict = decision === 'approved' ? 'approved your proposal' : 'rejected your proposal; don\'t go ahead with it';
+      const body = `@${proposer.handle} The owner ${verdict} (#${m.id}).${note.trim() ? `\n\n${note.trim()}` : ''}`;
+      store.setDecision(m.id, decision);
+      let posted;
+      try {
+        posted = api.postMessage(actor, roomId, {
+          body, type: 'decision', replyTo: m.id, meta: { ...JSON.parse(m.meta), decision },
+        });
+      } catch (err) {
+        store.setDecision(m.id, 'pending');
+        throw err;
+      }
+      emitAttention(roomId);
+      return { proposal: messageView(store.message(m.id)), decision: posted.message, notes: posted.notes };
     },
 
     /**
      * Messages after `after` (default: now). Resolves at once if there are some, else on the room's next event
      * or after timeoutMs, whichever is first. Resolves to null if `signal` aborts first.
      */
-    waitForMessages(actor, roomId, { after = null, timeoutMs, signal }) {
+    async waitForMessages(actor, roomId, { after = null, timeoutMs, signal }) {
       access(actor, roomId);
+      if (actor.role === 'owner') return api.waitForMessagesNow(actor, roomId, { after, timeoutMs, signal });
+      pollStart(actor);
+      try {
+        return await api.waitForMessagesNow(actor, roomId, { after, timeoutMs, signal });
+      } finally {
+        pollEnd(actor);
+      }
+    },
+
+    waitForMessagesNow(actor, roomId, { after, timeoutMs, signal }) {
       const start = after ?? store.lastMessageId(roomId);
       const collect = () => {
         const { rows, hasMore } = store.messages(roomId, { after: start, limit: LIMITS.pageSize });
@@ -333,7 +723,9 @@ export function createForum({ db, clock }) {
           signal?.removeEventListener('abort', onAbort);
           resolve(value);
         };
-        const onEvent = () => done(collect());
+        const onEvent = (event) => {
+          if (event?.type !== 'attention') done(collect());
+        };
         const onAbort = () => done(null);
         const timer = setTimeout(onEvent, timeoutMs);
         events.on(key, onEvent);

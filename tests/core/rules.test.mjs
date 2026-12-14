@@ -88,7 +88,7 @@ describe('meta', () => {
 
 describe('settings', () => {
   test('a patch changes only what it names', () => {
-    assert.deepEqual(mergeSettings(DEFAULT_SETTINGS, { requiredMeta: ['task', 'task'] }), { requiredMeta: ['task'], postsPerMinute: 30 });
+    assert.deepEqual(mergeSettings(DEFAULT_SETTINGS, { requiredMeta: ['task', 'task'] }), { ...DEFAULT_SETTINGS, requiredMeta: ['task'] });
   });
   test('refuses unknown keys and bad values', () => {
     assert.equal(code(() => mergeSettings(DEFAULT_SETTINGS, { floor: 'open' })), 'invalid');
@@ -133,15 +133,15 @@ describe('who may post', () => {
 describe('transcript queries', () => {
   const parse = (qs) => parseMessageQuery(new URLSearchParams(qs));
   test('defaults', () => {
-    assert.deepEqual(parse(''), { after: null, before: null, limit: 50, mentionsMe: false, meta: {} });
+    assert.deepEqual(parse(''), { after: null, before: null, limit: 50, mentionsMe: false, chain: null, meta: {} });
   });
   test('all options', () => {
-    assert.deepEqual(parse('after=5&limit=10&mentions=me&meta.task=SC-1'), {
-      after: 5, before: null, limit: 10, mentionsMe: true, meta: { task: 'SC-1' },
+    assert.deepEqual(parse('after=5&limit=10&mentions=me&chain=3&meta.task=SC-1'), {
+      after: 5, before: null, limit: 10, mentionsMe: true, chain: 3, meta: { task: 'SC-1' },
     });
   });
   test('refuses bad values and unknown parameters', () => {
-    for (const qs of ['after=x', 'limit=0', 'limit=201', 'mentions=you', 'meta.bad key=1', 'colour=red', 'after=1&before=2']) {
+    for (const qs of ['after=x', 'limit=0', 'limit=201', 'mentions=you', 'chain=x', 'meta.bad key=1', 'colour=red', 'after=1&before=2']) {
       assert.equal(code(() => parse(qs)), 'invalid', qs);
     }
   });

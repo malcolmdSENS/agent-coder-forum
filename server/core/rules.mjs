@@ -20,7 +20,13 @@ export const LIMITS = Object.freeze({
   defaultPageSize: 50,
 });
 
-export const DEFAULT_SETTINGS = Object.freeze({ requiredMeta: [], postsPerMinute: 30 });
+export const DEFAULT_SETTINGS = Object.freeze({
+  requiredMeta: [],
+  postsPerMinute: 30,
+  maxChainHops: 8, // non-owner posts in a chain before its deliveries are held (section 4.3)
+  notifyOnlyTypes: ['ack', 'status'], // types whose mentions create no delivery (section 4.2)
+  leaseSeconds: 900, // how long a claimed delivery is held by its claimant
+});
 
 const encoder = new TextEncoder();
 const byteLength = (s) => encoder.encode(s).length;
@@ -82,6 +88,23 @@ export function mergeSettings(current, patch) {
     const n = patch.postsPerMinute;
     if (!Number.isInteger(n) || n < 1 || n > 600) invalid('"settings.postsPerMinute" must be a whole number from 1 to 600.');
     next.postsPerMinute = n;
+  }
+  if (patch.maxChainHops !== undefined) {
+    const n = patch.maxChainHops;
+    if (!Number.isInteger(n) || n < 1 || n > 100) invalid('"settings.maxChainHops" must be a whole number from 1 to 100.');
+    next.maxChainHops = n;
+  }
+  if (patch.notifyOnlyTypes !== undefined) {
+    const types = patch.notifyOnlyTypes;
+    if (!Array.isArray(types) || types.length > 20 || !types.every((t) => typeof t === 'string' && MESSAGE_TYPE.test(t))) {
+      invalid('"settings.notifyOnlyTypes" must be a list of up to 20 message types (short lower-case words).');
+    }
+    next.notifyOnlyTypes = [...new Set(types)];
+  }
+  if (patch.leaseSeconds !== undefined) {
+    const n = patch.leaseSeconds;
+    if (!Number.isInteger(n) || n < 60 || n > 86400) invalid('"settings.leaseSeconds" must be a whole number from 60 to 86400.');
+    next.leaseSeconds = n;
   }
   return next;
 }
@@ -169,7 +192,7 @@ const QUERY_INT = /^\d{1,15}$/;
 
 /** Options for reading a transcript, from URL query parameters. */
 export function parseMessageQuery(params) {
-  const out = { after: null, before: null, limit: LIMITS.defaultPageSize, mentionsMe: false, meta: {} };
+  const out = { after: null, before: null, limit: LIMITS.defaultPageSize, mentionsMe: false, chain: null, meta: {} };
   for (const [key, value] of params) {
     if (key === 'after' || key === 'before') {
       if (!QUERY_INT.test(value)) invalid(`"${key}" must be a message id (a whole number).`);
@@ -181,12 +204,15 @@ export function parseMessageQuery(params) {
     } else if (key === 'mentions') {
       if (value !== 'me') invalid('"mentions" only accepts "me".');
       out.mentionsMe = true;
+    } else if (key === 'chain') {
+      if (!QUERY_INT.test(value)) invalid('"chain" must be a chain id (a whole number).');
+      out.chain = Number(value);
     } else if (key.startsWith('meta.')) {
       const metaKey = key.slice(5);
       if (!META_KEY.test(metaKey)) invalid(`"${key}" is not a valid meta filter.`);
       out.meta[metaKey] = value;
     } else {
-      invalid(`Unknown query parameter "${key}". Use after, before, limit, mentions=me or meta.<key>.`);
+      invalid(`Unknown query parameter "${key}". Use after, before, limit, mentions=me, chain or meta.<key>.`);
     }
   }
   if (out.after !== null && out.before !== null) invalid('Use "after" or "before", not both.');

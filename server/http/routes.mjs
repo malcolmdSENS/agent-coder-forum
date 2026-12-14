@@ -5,6 +5,17 @@ import { idParam, readJson, timeoutParam } from './request.mjs';
 
 const json = (value, status = 200) => ({ status, json: value });
 
+/** A numeric path parameter, e.g. a delivery or chain id. */
+function intParam(value, name) {
+  if (!/^\d{1,15}$/.test(value)) fail(404, 'not_found', `"${value}" is not a ${name} id.`);
+  return Number(value);
+}
+
+function optionalRoom(query) {
+  const room = query.get('room');
+  return room === null || room === '' ? null : room;
+}
+
 export const ROUTES = [
   // Who am I
   {
@@ -55,12 +66,12 @@ export const ROUTES = [
   // Messages
   {
     method: 'GET', path: '/api/rooms/:room/messages', who: 'member',
-    summary: 'Read the transcript, oldest first. Without after/before: the newest messages. Query: after, before, limit (max 200), mentions=me, meta.<key>=<value>.',
+    summary: 'Read the transcript, oldest first. Without after/before: the newest messages. Query: after, before, limit (max 200), mentions=me, chain, meta.<key>=<value>.',
     handler: ({ forum, actor, params, query }) => json(forum.listMessages(actor, params.room, query)),
   },
   {
     method: 'POST', path: '/api/rooms/:room/messages', who: 'member',
-    summary: 'Post a message. @handles in the body are resolved as mentions. The response gives notes such as mentions that reached nobody.',
+    summary: 'Post a message. @handles in the body are resolved as mentions; each mention of a member creates a delivery for it (except notify-only types such as ack and status). A reply completes your deliveries for the message it answers. The response gives the message, its chain (hops, limit, state) and notes such as offline recipients or held deliveries.',
     body: '{"body": "...", "type"?: "question", "replyTo"?: 12, "meta"?: {"task": "SC-273"}, "mentions"?: ["firmware"]}',
     handler: async ({ forum, actor, params, req }) => json(forum.postMessage(actor, params.room, await readJson(req)), 201),
   },
@@ -80,14 +91,15 @@ export const ROUTES = [
   },
   {
     method: 'GET', path: '/api/rooms/:room/stream', who: 'member',
-    summary: 'Server-Sent Events: "message", "room" and "members" events. Resumes after Last-Event-ID or ?after=<id>.',
+    summary: 'Server-Sent Events: "message", "room", "members" (with presence) and "attention" (something for the owner changed) events. Resumes after Last-Event-ID or ?after=<id>.',
     handler: ({ forum, actor, params, query, req, res }) => {
       const after = idParam(req.headers['last-event-id'] ?? query.get('after'), 'after');
       let started = false;
       const send = (event) => {
         if (!started) start();
         const id = event.type === 'message' ? `id: ${event.message.id}\n` : '';
-        const data = event.type === 'message' ? event.message : event.type === 'room' ? event.room : event.type === 'members' ? event.members : { reason: event.reason };
+        const data = event.type === 'message' ? event.message : event.type === 'room' ? event.room : event.type === 'members' ? event.members
+          : event.type === 'attention' ? {} : { reason: event.reason };
         res.write(`event: ${event.type}\n${id}data: ${JSON.stringify(data)}\n\n`);
         if (event.type === 'closed') res.end();
       };
@@ -110,6 +122,92 @@ export const ROUTES = [
       });
       return { handled: true };
     },
+  },
+
+  // Deliveries: the autonomous loop (DESIGN.md section 4.2)
+  {
+    method: 'POST', path: '/api/next', who: 'member (agents)',
+    summary: 'Claim my oldest pending delivery, in one room or any, waiting up to "timeout" seconds (default 30, max 60) for one. Returns a self-contained item: the delivery (with its lease), the message with its authority, the room\'s brief and scope, my instructions and the recent chain. 204 when nothing arrives. Reply to the message (replyTo) to complete it.',
+    body: '{"room"?: "sc-product", "timeout"?: 30, "leaseSeconds"?: 900}',
+    handler: async ({ forum, actor, req, res }) => {
+      const body = await readJson(req);
+      const unknown = Object.keys(body).filter((k) => !['room', 'timeout', 'leaseSeconds'].includes(k));
+      if (unknown.length) fail(400, 'invalid', `Unknown field(s): ${unknown.join(', ')}. Allowed: room, timeout, leaseSeconds.`);
+      if (body.room !== undefined && typeof body.room !== 'string') fail(400, 'invalid', '"room" must be a room id.');
+      if (body.timeout !== undefined && typeof body.timeout !== 'number') fail(400, 'invalid', '"timeout" must be a number of seconds from 0 to 60.');
+      const controller = new AbortController();
+      res.on('close', () => controller.abort());
+      const item = await forum.next(actor, {
+        room: body.room ?? null,
+        timeoutMs: timeoutParam(body.timeout === undefined ? null : String(body.timeout), { fallback: 30, max: 60 }),
+        leaseSeconds: body.leaseSeconds,
+        signal: controller.signal,
+      });
+      if (item === undefined) return { handled: true };
+      if (item === null) return { status: 204, json: null };
+      return json(item);
+    },
+  },
+  {
+    method: 'GET', path: '/api/deliveries', who: 'member',
+    summary: 'My open deliveries (pending, held or claimed), oldest first, each with its message. For the owner, this is the inbox. Query: room.',
+    handler: ({ forum, actor, query }) => json(forum.listDeliveries(actor, { room: optionalRoom(query) })),
+  },
+  {
+    method: 'POST', path: '/api/deliveries/:id/done', who: "the delivery's participant",
+    summary: 'Complete a delivery without replying (nothing to add). The owner uses this to dismiss an inbox item.',
+    handler: ({ forum, actor, params }) => json(forum.finishDelivery(actor, intParam(params.id, 'delivery'))),
+  },
+  {
+    method: 'POST', path: '/api/deliveries/:id/renew', who: "the delivery's participant",
+    summary: 'Extend the lease on a delivery I have claimed (default: the room\'s leaseSeconds from now).',
+    body: '{"leaseSeconds"?: 900}',
+    handler: async ({ forum, actor, params, req }) => json(forum.renewDelivery(actor, intParam(params.id, 'delivery'), await readJson(req))),
+  },
+  {
+    method: 'POST', path: '/api/deliveries/:id/release', who: "the delivery's participant",
+    summary: 'Give a claimed delivery back to the queue without completing it.',
+    handler: ({ forum, actor, params }) => json(forum.releaseDelivery(actor, intParam(params.id, 'delivery'))),
+  },
+  {
+    method: 'POST', path: '/api/deliveries/:id/retry', who: 'owner',
+    summary: 'Put a failed delivery back in its participant\'s queue.',
+    handler: ({ forum, actor, params }) => json(forum.retryDelivery(actor, intParam(params.id, 'delivery'))),
+  },
+  {
+    method: 'POST', path: '/api/deliveries/:id/cancel', who: 'owner',
+    summary: 'Cancel a delivery that is open or failed.',
+    handler: ({ forum, actor, params }) => json(forum.cancelDelivery(actor, intParam(params.id, 'delivery'))),
+  },
+
+  // The owner's controls (DESIGN.md sections 4.3-4.5 and 5)
+  {
+    method: 'GET', path: '/api/attention', who: 'owner',
+    summary: 'What needs the owner: inbox (deliveries for the owner), chains waiting at their hop limit, proposals waiting for a decision and failed deliveries. Query: room.',
+    handler: ({ forum, actor, query }) => json(forum.attention(actor, { room: optionalRoom(query) })),
+  },
+  {
+    method: 'POST', path: '/api/rooms/:room/chains/:chain/extend', who: 'owner',
+    summary: 'Allow a chain "hops" more posts (default: the room\'s maxChainHops) and release its held deliveries.',
+    body: '{"hops"?: 8}',
+    handler: async ({ forum, actor, params, req }) => json(forum.extendChain(actor, params.room, intParam(params.chain, 'chain'), await readJson(req))),
+  },
+  {
+    method: 'POST', path: '/api/rooms/:room/chains/:chain/stop', who: 'owner',
+    summary: 'Stop a chain: its open deliveries are cancelled and members\' replies to it are refused (409 chain_stopped). An owner post in it reopens it.',
+    handler: ({ forum, actor, params }) => json(forum.stopChain(actor, params.room, intParam(params.chain, 'chain'))),
+  },
+  {
+    method: 'POST', path: '/api/rooms/:room/messages/:id/approve', who: 'owner',
+    summary: 'Approve a proposal. The decision is posted in its chain as an owner message mentioning the proposer.',
+    body: '{"note"?: "..."}',
+    handler: async ({ forum, actor, params, req }) => json(forum.decideProposal(actor, params.room, intParam(params.id, 'message'), 'approved', await readJson(req))),
+  },
+  {
+    method: 'POST', path: '/api/rooms/:room/messages/:id/reject', who: 'owner',
+    summary: 'Reject a proposal, with an optional note. Posted like an approval.',
+    body: '{"note"?: "..."}',
+    handler: async ({ forum, actor, params, req }) => json(forum.decideProposal(actor, params.room, intParam(params.id, 'message'), 'rejected', await readJson(req))),
   },
 
   // Participants
