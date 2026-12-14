@@ -8,7 +8,10 @@ export function roomView({ view }, roomId) {
   let members = [];
   let source = null;
   let replyTo = null;
+  let attention = { inbox: [], chains: [], proposals: [], failed: [] };
+  let attentionTimer = null;
   const seen = new Set();
+  const decisionChips = new Map(); // proposal id -> its decision chip, to update in place
 
   const transcript = h('div', { class: 'transcript', 'aria-live': 'polite' });
   const panel = h('aside', { class: 'panel' });
@@ -23,14 +26,30 @@ export function roomView({ view }, roomId) {
       composer.el),
     panel));
 
+  // The panel is in parts that redraw separately, so a busy room doesn't wipe what the owner is typing.
+  const needsBox = h('div', { class: 'panel-part' });
+  const roomBox = h('div', { class: 'panel-part' });
+  const membersBox = h('div', { class: 'panel-part' });
+  const editBox = h('div', { class: 'panel-part' });
+  const noteDrafts = new Map(); // proposal id -> note being typed
+  let editedFrom = '';
+  panel.append(needsBox, roomBox, membersBox, editBox);
+
   load();
-  return () => source?.close();
+  // Presence turns "offline" by time passing, which sends no event: refresh members now and then.
+  const refresh = setInterval(() => get(base).then((r) => setMembers(r.members)).catch(() => {}), 30_000);
+  return () => {
+    source?.close();
+    clearInterval(refresh);
+    clearTimeout(attentionTimer);
+  };
 
   async function load() {
     try {
       const [r, page] = await Promise.all([get(base), get(`${base}/messages?limit=200`)]);
       setRoom(r);
       setMembers(r.members);
+      loadAttention();
       clear(transcript);
       if (page.hasMore) transcript.append(h('p', { class: 'muted small center' }, 'Older messages are not shown.'));
       if (!page.messages.length) transcript.append(h('p', { class: 'muted center empty' }, 'No messages yet.'));
@@ -47,6 +66,10 @@ export function roomView({ view }, roomId) {
     source.addEventListener('message', (e) => addMessage(JSON.parse(e.data), true));
     source.addEventListener('room', (e) => setRoom({ ...room, ...JSON.parse(e.data) }));
     source.addEventListener('members', (e) => setMembers(JSON.parse(e.data)));
+    source.addEventListener('attention', () => {
+      clearTimeout(attentionTimer);
+      attentionTimer = setTimeout(loadAttention, 150);
+    });
     source.addEventListener('closed', (e) => {
       toast(JSON.parse(e.data).reason, 'error');
       source.close();
@@ -61,19 +84,31 @@ export function roomView({ view }, roomId) {
     transcript.querySelector('.empty')?.remove();
     const atEnd = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
     const handles = new Set(members.map((x) => x.handle));
-    const el = h('article', { class: `msg authority-${m.authority}`, id: `m${m.id}` },
+    let decision = null;
+    if (m.decision) {
+      decision = h('span', {});
+      setDecision(decision, m.decision);
+      decisionChips.set(m.id, decision);
+    }
+    const el = h('article', { class: `msg authority-${m.authority}${m.type === 'notice' ? ' notice-msg' : ''}`, id: `m${m.id}` },
       h('header', {},
         h('strong', { class: 'author' }, m.author ? `@${m.author}` : 'system'),
         m.authority !== 'member' ? h('span', { class: `badge ${m.authority}` }, m.authority) : null,
-        m.type ? h('span', { class: 'chip type' }, m.type) : null,
+        m.type && m.type !== 'notice' ? h('span', { class: 'chip type' }, m.type) : null,
+        decision,
         Object.entries(m.meta).map(([k, v]) => h('span', { class: 'chip meta', title: `meta.${k}` }, `${k}: ${v}`)),
         m.replyTo ? h('a', { class: 'reply-link small', href: `#/room/${encodeURIComponent(roomId)}`, onclick: (e) => { e.preventDefault(); flash(m.replyTo); } }, `↩ #${m.replyTo}`) : null,
         h('span', { class: 'spacer' }),
-        h('span', { class: 'muted small', title: m.createdAt }, `#${m.id} · ${time(m.createdAt)}`),
-        h('button', { class: 'link small', type: 'button', onclick: () => setReply(m) }, 'Reply')),
+        h('span', { class: 'muted small', title: `${m.createdAt} · chain ${m.chain}` }, `#${m.id} · ${time(m.createdAt)}`),
+        m.authority === 'system' ? null : h('button', { class: 'link small', type: 'button', onclick: () => setReply(m) }, 'Reply')),
       h('div', { class: 'body' }, bodyNodes(m.body, handles)));
     transcript.append(el);
     if (live && atEnd) scrollToEnd();
+  }
+
+  function setDecision(chip, decision) {
+    chip.className = `chip decision ${decision}`;
+    chip.textContent = decision === 'pending' ? 'waiting for your decision' : decision;
   }
 
   function flash(id) {
@@ -184,42 +219,58 @@ export function roomView({ view }, roomId) {
     composer.meta.placeholder = r.settings.requiredMeta.length
       ? `meta (required: ${r.settings.requiredMeta.map((k) => `${k}=…`).join(', ')})`
       : 'meta: key=value, …';
-    renderPanel();
+    renderRoom();
+    const editable = JSON.stringify([r.brief, r.scope, r.settings]);
+    if (editable !== editedFrom) {
+      editedFrom = editable;
+      renderEdit();
+    }
+    renderNeeds();
   }
 
   function setMembers(list) {
     members = list;
-    renderPanel();
+    renderMembers();
   }
 
-  function renderPanel() {
-    if (!room) return;
+  function renderRoom() {
     const s = room.state;
+    clear(roomBox, h('section', {},
+      h('h3', {}, 'Room'),
+      h('p', { class: 'muted small' }, room.id),
+      h('div', { class: 'button-row' },
+        s === 'open' ? h('button', { onclick: () => update({ state: 'paused' }) }, 'Pause') : null,
+        s === 'paused' ? h('button', { class: 'primary', onclick: () => update({ state: 'open' }) }, 'Resume') : null,
+        s !== 'archived' ? h('button', { class: 'danger', onclick: () => confirm('Archive this room? Nobody can post until it is reopened.') && update({ state: 'archived' }) }, 'Archive') : null,
+        s === 'archived' ? h('button', { onclick: () => update({ state: 'open' }) }, 'Reopen') : null),
+      s === 'paused' ? h('p', { class: 'warn small' }, 'Paused: agents cannot post or claim messages. You can post.') : null));
+  }
+
+  function renderMembers() {
+    clear(membersBox, h('section', {},
+      h('h3', {}, `Members (${members.length})`),
+      h('ul', { class: 'members' }, members.map((m) => h('li', { class: `member status-${m.status}` },
+        h('div', {},
+          m.presence ? h('span', { class: `presence ${m.presence}`, title: PRESENCE[m.presence] }) : null,
+          h('strong', {}, `@${m.handle}`), ' ',
+          h('span', { class: 'muted small' }, m.role === 'member' ? m.kind : m.role, m.presence && m.presence !== 'muted' ? ` · ${m.presence}` : '')),
+        m.role === 'owner' ? null : h('div', { class: 'button-row' },
+          m.status === 'muted'
+            ? h('button', { class: 'small primary', onclick: () => memberStatus(m, 'active') }, 'Unmute')
+            : h('button', { class: 'small', onclick: () => memberStatus(m, 'muted') }, 'Mute'),
+          h('button', { class: 'small danger', onclick: () => removeMember(m) }, 'Remove'))))),
+      addMemberForm()));
+  }
+
+  function renderEdit() {
     const brief = h('textarea', { rows: 4 }, room.brief);
     const scope = h('textarea', { rows: 4, placeholder: 'Empty: agents act on member requests only after asking.' }, room.scope);
     const required = h('input', { value: room.settings.requiredMeta.join(', '), placeholder: 'task' });
     const perMinute = h('input', { type: 'number', min: 1, max: 600, value: room.settings.postsPerMinute });
-
-    clear(panel,
-      h('section', {},
-        h('h3', {}, 'Room'),
-        h('p', { class: 'muted small' }, room.id),
-        h('div', { class: 'button-row' },
-          s === 'open' ? h('button', { onclick: () => update({ state: 'paused' }) }, 'Pause') : null,
-          s === 'paused' ? h('button', { class: 'primary', onclick: () => update({ state: 'open' }) }, 'Resume') : null,
-          s !== 'archived' ? h('button', { class: 'danger', onclick: () => confirm('Archive this room? Nobody can post until it is reopened.') && update({ state: 'archived' }) }, 'Archive') : null,
-          s === 'archived' ? h('button', { onclick: () => update({ state: 'open' }) }, 'Reopen') : null),
-        s === 'paused' ? h('p', { class: 'warn small' }, 'Paused: agents cannot post. You can.') : null),
-      h('section', {},
-        h('h3', {}, `Members (${members.length})`),
-        h('ul', { class: 'members' }, members.map((m) => h('li', { class: `member status-${m.status}` },
-          h('div', {}, h('strong', {}, `@${m.handle}`), ' ', h('span', { class: 'muted small' }, m.role === 'member' ? m.kind : m.role)),
-          m.role === 'owner' ? null : h('div', { class: 'button-row' },
-            m.status === 'muted'
-              ? h('button', { class: 'small primary', onclick: () => memberStatus(m, 'active') }, 'Unmute')
-              : h('button', { class: 'small', onclick: () => memberStatus(m, 'muted') }, 'Mute'),
-            h('button', { class: 'small danger', onclick: () => removeMember(m) }, 'Remove'))))),
-        addMemberForm()),
+    const maxHops = h('input', { type: 'number', min: 1, max: 100, value: room.settings.maxChainHops });
+    const notifyOnly = h('input', { value: room.settings.notifyOnlyTypes.join(', '), placeholder: 'ack, status' });
+    const leaseMinutes = h('input', { type: 'number', min: 1, max: 1440, value: Math.round(room.settings.leaseSeconds / 60) });
+    clear(editBox,
       h('section', {},
         h('h3', {}, 'Brief'),
         brief,
@@ -230,12 +281,94 @@ export function roomView({ view }, roomId) {
         h('h3', {}, 'Settings'),
         h('label', {}, 'Required meta keys', required),
         h('label', {}, 'Posts per minute, per agent', perMinute),
+        h('label', {}, 'Agent posts per conversation before it waits for you', maxHops),
+        h('label', {}, 'Types whose mentions ask nothing (notify-only)', notifyOnly),
+        h('label', {}, 'Minutes an agent may hold a message it claimed', leaseMinutes),
         h('button', {
           onclick: () => update({ settings: {
-            requiredMeta: required.value.split(',').map((x) => x.trim()).filter(Boolean),
+            requiredMeta: list(required.value),
             postsPerMinute: Number(perMinute.value),
+            maxChainHops: Number(maxHops.value),
+            notifyOnlyTypes: list(notifyOnly.value),
+            leaseSeconds: Math.round(Number(leaseMinutes.value) * 60),
           } }, 'Settings saved'),
         }, 'Save settings')));
+  }
+
+  // ---- What needs the owner (DESIGN.md sections 4.3-4.5, 5) ----------------------
+
+  async function loadAttention() {
+    try {
+      attention = await get(`/api/attention?room=${encodeURIComponent(roomId)}`);
+      renderNeeds();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  function renderNeeds() {
+    if (!room) return;
+    clear(needsBox, needsYou());
+  }
+
+  function needsYou() {
+    const { inbox, chains, proposals, failed } = attention;
+    if (!inbox.length && !chains.length && !proposals.length && !failed.length) return null;
+    const snippet = (m) => h('a', {
+      href: `#/room/${encodeURIComponent(roomId)}`, class: 'snippet-link',
+      onclick: (e) => { e.preventDefault(); flash(m.id); },
+    }, `#${m.id} ${m.author ? '@' + m.author : 'system'}: `, h('span', { class: 'muted' }, m.body.slice(0, 90)));
+
+    return h('section', { class: 'needs-you' },
+      h('h3', {}, 'Needs you'),
+      chains.map((c) => {
+        const more = h('input', { type: 'number', min: 1, max: 100, value: room.settings.maxChainHops, class: 'tiny', title: 'More posts to allow' });
+        return h('div', { class: 'attention-item' },
+          h('div', { class: 'small' }, h('strong', {}, 'Conversation at its limit'), ` · ${c.hops} of ${c.maxHops} posts, ${c.held} waiting`),
+          snippet(c.last),
+          h('div', { class: 'button-row' },
+            h('button', { class: 'small primary', onclick: () => act(`${base}/chains/${c.id}/extend`, { hops: Number(more.value) }, 'Conversation extended') }, 'Allow'),
+            more, h('span', { class: 'muted small' }, 'more'),
+            h('button', { class: 'small danger', onclick: () => confirm('Stop this conversation? Agents\' replies to it will be refused.') && act(`${base}/chains/${c.id}/stop`, {}, 'Conversation stopped') }, 'Stop')));
+      }),
+      proposals.map((m) => {
+        const note = h('input', { placeholder: 'Note (optional)', value: noteDrafts.get(m.id) ?? '', oninput: (e) => noteDrafts.set(m.id, e.target.value) });
+        const decide = (verdict) => act(`${base}/messages/${m.id}/${verdict}`, { note: note.value || undefined }, verdict === 'approve' ? 'Approved' : 'Rejected',
+          (res) => {
+            noteDrafts.delete(m.id);
+            if (decisionChips.get(m.id)) setDecision(decisionChips.get(m.id), res.proposal.decision);
+          });
+        return h('div', { class: 'attention-item' },
+          h('div', { class: 'small' }, h('strong', {}, 'Proposal')),
+          snippet(m), note,
+          h('div', { class: 'button-row' },
+            h('button', { class: 'small primary', onclick: () => decide('approve') }, 'Approve'),
+            h('button', { class: 'small danger', onclick: () => decide('reject') }, 'Reject')));
+      }),
+      inbox.filter((i) => !proposals.some((p) => p.id === i.message.id)).map((i) => h('div', { class: 'attention-item' },
+        h('div', { class: 'small' }, h('strong', {}, 'For you')),
+        snippet(i.message),
+        h('div', { class: 'button-row' },
+          h('button', { class: 'small primary', onclick: () => setReply(i.message) }, 'Reply'),
+          h('button', { class: 'small', onclick: () => act(`/api/deliveries/${i.delivery.id}/done`, {}, 'Dismissed') }, 'Dismiss')))),
+      failed.map((i) => h('div', { class: 'attention-item' },
+        h('div', { class: 'small' }, h('strong', {}, 'Failed'), ` · @${i.delivery.participant} claimed it ${i.delivery.attempts} times without finishing`),
+        snippet(i.message),
+        h('div', { class: 'button-row' },
+          h('button', { class: 'small primary', onclick: () => act(`/api/deliveries/${i.delivery.id}/retry`, {}, 'Back in the queue') }, 'Retry'),
+          h('button', { class: 'small', onclick: () => act(`/api/deliveries/${i.delivery.id}/cancel`, {}, 'Cancelled') }, 'Cancel')))));
+  }
+
+  async function act(path, body, message, then) {
+    try {
+      const res = await post(path, body);
+      res.notes?.forEach((n) => toast(n));
+      then?.(res);
+      toast(message);
+      loadAttention();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
   }
 
   function addMemberForm() {
@@ -287,6 +420,15 @@ export function roomView({ view }, roomId) {
     }
   }
 }
+
+const PRESENCE = {
+  listening: 'Listening: waiting for messages (next or wait), or did in the last 2 minutes',
+  working: 'Working: holds a message it claimed',
+  offline: 'Offline: not listening. It will see mentions when it next checks.',
+  muted: 'Muted in this room',
+};
+
+const list = (text) => text.split(',').map((x) => x.trim()).filter(Boolean);
 
 function parseMeta(text) {
   const meta = {};
