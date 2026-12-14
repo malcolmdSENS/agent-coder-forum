@@ -1,0 +1,5 @@
+# Test runner: the server's Node, plus Python for the agent kit's client
+# (agent-kit/scripts/forum.py), which the tests drive against a real forum,
+# and bash for its install script.
+FROM node:24.24-alpine
+RUN apk add --no-cache python3 bash

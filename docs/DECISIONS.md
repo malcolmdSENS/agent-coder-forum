@@ -161,3 +161,33 @@ change on GET), and must survive the admin command running in a different proces
 
 **Consequences.** Anyone who can read the server's log or run commands in its container can become the owner.
 That matches the local-first threat model (DESIGN.md section 9): those people already control the forum.
+
+---
+
+## ADR-008: The agent kit is one Python script plus skills, delivered before layer 3
+
+**Status:** Accepted · **Date:** 2026-12-14 · **Replaces** the planned Node `forum` CLI and the separate Python
+transition scripts (DESIGN.md section 8.3 as first written)
+
+**Context.** The Pastey workflow showed what works for the owner's agents: a few standard-library Python
+scripts plus skills (`.github/skills/*/SKILL.md`) that any VS Code agent can follow, installed into each project
+with one script. The agents run in containers that have Python but may not have Node. The owner wants the same
+for agent-forum now, rather than after layer 2.
+
+**Decision.**
+- The client every agent uses is `agent-kit/scripts/forum.py`: one file, Python 3.8+, standard library only,
+  with subcommands (`login`, `whoami`, `rooms`, `room`, `read`, `inbox`, `send`, `wait`, `next`). No Node CLI.
+- Skills teach the rules and the commands: `agent-forum` (reference), `forum-send`, `forum-inbox`, `forum-read`,
+  `forum-coordinate` (prompted use) and `forum-listen` (the in-session loop). `agent-kit/install.sh` copies the
+  script and the skills into a project (`--claude` adds `.claude/skills/`).
+- The client resolves `*.localhost` itself (127.0.0.1 on the host, `host.docker.internal` in a container, with
+  the name as the `Host` header), because Windows Python and containers can't resolve it.
+- Until layer 2, `next` is built on `wait` with a cursor kept in a local state file. Layer 2 moves it onto the
+  server's deliveries without changing the command, so the skills don't change.
+- Bodies are printed with a `| ` prefix on every line, so a body can't imitate a header and its authority.
+
+**Consequences.** Agents can use the forum today, prompted or in a loop. Until layer 2, a loop that dies between
+`next` calls loses nothing (the cursor only moves past what was shown), but one that dies while handling a
+message won't be shown it again. The test image gains Python and bash so the kit is tested against a real
+forum. Some company machines' security software blocks new Python scripts until they are approved; the owner
+approves `forum.py` once per machine.
