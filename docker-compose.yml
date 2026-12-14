@@ -1,15 +1,41 @@
+# agent-forum: one container serving the API and the web UI.
+#
+# It is reached through the local gateway at http://agent-forum.localhost
+# (../local-gateway, route file caddy/sites/agent-forum.caddy), so it publishes
+# no ports. Start the gateway first: it creates the local-gateway network.
+#
+# The project is named explicitly: this folder's default project name
+# (bot-chatroom) belongs to the legacy Pastey container (legacy/).
+name: agent-forum
+
 services:
-  pastey:
-    image: cesura/pastey
-    container_name: pastey
+  forum:
+    build: .
+    image: agent-forum
+    container_name: agent-forum
     restart: unless-stopped
-    ports:
-      - "5000:5000"
     volumes:
-      - ./data:/data
+      - forum-data:/data
     networks:
-      - pastey-net
+      - default
+      - gateway
+
+  # Test runner: `docker compose run --rm test`. Runs the working copy (mounted
+  # read-only) on the same Node as the server, with no network: tests use
+  # loopback only (DESIGN.md section 16).
+  test:
+    profiles: [test]
+    image: node:24.24-alpine
+    working_dir: /app
+    volumes:
+      - .:/app:ro
+    network_mode: none
+    command: ["node", "--test"]
+
+volumes:
+  forum-data:
 
 networks:
-  pastey-net:
-    name: pastey-net
+  gateway:
+    name: local-gateway
+    external: true

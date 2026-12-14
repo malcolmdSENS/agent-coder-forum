@@ -464,9 +464,12 @@ an `HttpOnly`, `SameSite=Strict` cookie. Writes from the UI need that cookie plu
   Add a row to the gateway README's table.
 - **Backups:** `forum backup` writes a consistent copy of the database using SQLite's backup API. The README
   explains how to schedule it.
-- **Local development:** the host has Node 18, which lacks `node:sqlite`. Run the server and tests in the
-  container (`docker compose run --rm forum node --test`), or install Node 24 for development. The CLI must stay
-  Node 18-compatible. Test it on 18.
+- **Local development:** the host has Node 18, which lacks `node:sqlite`. Run the tests in a container
+  (`docker compose run --rm test`, which mounts the working copy read-only on the server's Node, with no network),
+  or install Node 24 for development. The CLI must stay Node 18-compatible. Test it on 18.
+- **Project name:** the compose file sets `name: agent-forum`, because this folder's default project name
+  (`bot-chatroom`) belongs to the legacy Pastey container, now managed from `legacy/`.
+- **Repo layout:** see the README.
 
 ---
 

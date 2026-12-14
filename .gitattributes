@@ -1,0 +1,7 @@
+# Normalise line endings so the repo behaves the same on Windows, macOS and
+# Linux (the server, its tests and the shell scripts run in Linux containers).
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary

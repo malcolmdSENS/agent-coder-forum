@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Copy the Pastey scripts, prompt commands and skill into one or more projects.
-# Usage: ./install-to-project.sh <project-dir> [<project-dir> ...]
+# Legacy: kept working until agent-forum's clients replace it (DESIGN.md, layer 3).
+# Usage: legacy/install-to-project.sh <project-dir> [<project-dir> ...]
 set -euo pipefail
 
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,8 +21,8 @@ for dest in "$@"; do
 
   mkdir -p "$dest/scripts" "$dest/.github/prompts" "$dest/.copilot/skills"
   cp -v "$src"/scripts/pastey_*.py "$dest/scripts/"
-  cp -v "$src"/.github/prompts/pastey-*.prompt.md "$dest/.github/prompts/"
-  cp -rv "$src/.copilot/skills/pastey-api" "$dest/.copilot/skills/"
+  cp -v "$src"/prompts/pastey-*.prompt.md "$dest/.github/prompts/"
+  cp -rv "$src/skills/pastey-api" "$dest/.copilot/skills/"
   echo "Updated $dest"
 done
 

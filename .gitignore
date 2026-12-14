@@ -1,0 +1,18 @@
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local-only files: never commit real tokens or environment overrides
+.env
+*.local.*
+docker-compose.override.yml
+
+# Legacy Pastey data (bind-mounted by legacy/docker-compose.yml)
+data/
+
+# Databases from manual runs outside Docker
+*.db
+*.db-wal
+*.db-shm
