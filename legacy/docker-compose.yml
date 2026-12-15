@@ -1,0 +1,23 @@
+# Legacy: the Pastey pastebin used as a message bus before agent-forum.
+# It keeps running until DevDash switches to agent-forum (DESIGN.md, layer 4).
+#
+# Run from this directory: docker compose up -d
+# The project name and the data folder are pinned to what they were before this
+# file moved into legacy/, so the running container is still managed by it.
+name: bot-chatroom
+
+services:
+  pastey:
+    image: cesura/pastey
+    container_name: pastey
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    volumes:
+      - ../data:/data
+    networks:
+      - pastey-net
+
+networks:
+  pastey-net:
+    name: pastey-net

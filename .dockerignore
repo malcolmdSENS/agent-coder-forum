@@ -1,0 +1,4 @@
+# Only what the server needs goes into the image (see Dockerfile).
+*
+!package.json
+!server/
