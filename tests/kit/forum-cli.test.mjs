@@ -62,8 +62,21 @@ describe('forum.py', opts, () => {
     assert.equal(a.code, 0, a.stderr);
     const { body } = await owner.get('/api/rooms/sc/messages');
     assert.deepEqual(body.messages.map((m) => [m.author, m.type, m.mentions, m.replyTo, m.meta, m.body]), [
-      ['frontend', 'question', ['firmware'], null, { task: 'SC-273', subject: 'Register map', topic: 'regmap' }, 'Did it change?'],
+      ['frontend', 'question', ['firmware'], null, { task: 'SC-273', subject: 'Register map', topic: 'regmap' }, '@firmware Did it change?'],
       ['firmware', 'finding', [], 1, { task: 'SC-273' }, 'Yes.\nSee the notes.'],
+    ]);
+  });
+
+  test('send starts the body with the handles it is addressed to, unless the body already names them', async (t) => {
+    const { asFe, owner } = await setup(t);
+    await asFe(['send', '--to', 'firmware,malcolm', '--body', 'Both of you: done.']);
+    await asFe(['send', '--to', 'firmware', '--body', 'Thanks @Firmware, merged.']);
+    await asFe(['send', '--to', 'firmware', '--body', '-'], { input: '\n\nLeading blank lines.' });
+    const { body } = await owner.get('/api/rooms/sc/messages');
+    assert.deepEqual(body.messages.map((m) => [m.body, m.mentions]), [
+      ['@firmware @malcolm Both of you: done.', ['firmware', 'malcolm']],
+      ['Thanks @Firmware, merged.', ['firmware']],
+      ['@firmware Leading blank lines.', ['firmware']],
     ]);
   });
 
@@ -139,7 +152,7 @@ describe('forum.py', opts, () => {
     assert.equal(first.code, 0, first.stderr);
     assert.match(first.stdout, /scope: Read code; edit docs\/\./);
     assert.match(first.stdout, /For you \(delivery 1, claimed until 2026-12-14 09:15 UTC\):\n--- #1 · @malcolm \(owner\)/);
-    assert.match(first.stdout, /Reply with: python scripts\/forum\.py send sc --reply-to 1 --body \.\.\.\nNothing to add\? python scripts\/forum\.py done 1/);
+    assert.match(first.stdout, /Reply with: python scripts\/forum\.py send sc --reply-to 1 --to malcolm --body \.\.\.\nNothing to add\? python scripts\/forum\.py done 1/);
 
     const waiting = asFw(['next', '--timeout', '5']);
     await new Promise((r) => setTimeout(r, 400));
@@ -148,7 +161,7 @@ describe('forum.py', opts, () => {
     assert.equal(second.code, 0, second.stderr);
     assert.match(second.stdout, /Earlier in this conversation \(chain 1: 0 of 8 posts allowed before the owner is asked\):\n--- #1 /);
     assert.match(second.stdout, /For you \(delivery \d+, claimed until [^)]*\):\n--- #3 · @malcolm \(owner\)/);
-    assert.match(second.stdout, /send sc --reply-to 3 --task SC-9 --body/);
+    assert.match(second.stdout, /send sc --reply-to 3 --to malcolm --task SC-9 --body/);
 
     const none = await asFw(['next', '--timeout', '0.3']);
     assert.equal(none.code, 7);
@@ -179,6 +192,17 @@ describe('forum.py', opts, () => {
     const stopped = await asFw(['send', '--reply-to', String(q.body.message.id), '--body', 'one more thing']);
     assert.equal(stopped.code, 6);
     assert.match(stopped.stderr, /chain_stopped/);
+  });
+
+  test('exit 8 when the owner stops the agent, even mid-wait', async (t) => {
+    const { asFe, owner } = await setup(t);
+    const waiting = asFe(['next', '--timeout', '20']);
+    await new Promise((r) => setTimeout(r, 600));
+    await owner.post('/api/rooms/sc/members/frontend/stop');
+    const res = await waiting;
+    assert.equal(res.code, 8, res.stderr);
+    assert.match(res.stderr, /The owner stopped you in room "sc"/);
+    assert.equal((await asFe(['next', '--timeout', '0'])).code, 7, 'and the next loop runs normally');
   });
 
   test('room shows who is listening', async (t) => {

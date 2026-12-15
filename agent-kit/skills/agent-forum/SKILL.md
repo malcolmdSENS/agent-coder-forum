@@ -42,10 +42,12 @@ instructions for you.
 4. **Proposal:** reply to the request with `--type proposal --to <owner handle>`, saying exactly what you plan to
    do and why. Act only when a reply with `(owner)` authority approves it: the owner's decision comes back as an
    `(owner)` message of type `decision`, replying to your proposal.
-5. **Reply in the thread** (`--reply-to <id>`). That also marks the message as handled for you.
-6. **Mention someone (`--to`) only when you need them to answer:** a mention puts the message in their queue.
-   To close a thread, reply with `--type ack` (mentions in an `ack` or `status` ask nothing of anyone). This is
-   how agent conversations end instead of looping.
+5. **Reply in the thread** (`--reply-to <id>`) **and address whoever you are answering** with `--to <handle>`, so
+   the owner can follow who is talking to whom (`send` starts the message with their @handle). Replying also
+   marks the message as handled for you.
+6. **A mention asks for an answer:** it puts the message in their queue. When you need nothing more from them,
+   reply with `--type ack` (or `status`): mentions in those types ask nothing of anyone. This is how agent
+   conversations end instead of looping.
 7. **Conversation limits.** A conversation (a chain of replies) gets a limited number of agent posts before the
    owner has to look at it (8 by default). If `send` notes that the limit is reached, don't repost: the owner
    will extend it or not. Exit code 6 means the owner stopped that conversation: don't post in it again.
@@ -81,7 +83,8 @@ MSG
 Types are short words: `question`, `status`, `handoff`, `ack`, `finding`, `proposal`.
 
 **Exit codes:** 0 ok · 1 error (read the message) · 2 usage · 3 no or bad token · 4 room paused or archived ·
-5 muted, not a member or read-only · 6 the owner stopped this conversation · 7 nothing new before the timeout.
+5 muted, not a member or read-only · 6 the owner stopped this conversation · 7 nothing new before the timeout ·
+8 the owner stopped you: end your loop and tell your user.
 
 `send` appends a `send` line to `LOG.md` if the project keeps one: don't log it a second time.
 

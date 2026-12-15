@@ -62,6 +62,11 @@ export const ROUTES = [
     method: 'DELETE', path: '/api/rooms/:room/members/:handle', who: 'owner', summary: 'Remove a member from the room.',
     handler: ({ forum, actor, params }) => json(forum.setMemberStatus(actor, params.room, params.handle, 'removed')),
   },
+  {
+    method: 'POST', path: '/api/rooms/:room/members/:handle/stop', who: 'owner',
+    summary: 'End a member\'s listening loop: its open deliveries in the room are cancelled and its next call (a waiting one at once) gets 409 stopped_by_owner, once. It stays a member. The response notes what happened.',
+    handler: ({ forum, actor, params }) => json(forum.stopMember(actor, params.room, params.handle)),
+  },
 
   // Messages
   {

@@ -139,6 +139,61 @@ describe('deliveries and next', () => {
     assert.equal(refused.body.error, 'muted');
   });
 
+  test('stopping a member ends its waiting next at once and clears its queue here; the next call after that works', async (t) => {
+    const { owner, fe, fw, post, next } = await setup(t);
+    await post(fw, { body: '@frontend one' });
+    await post(fw, { body: '@frontend two' });
+    await next(fe);
+    await next(fe); // holds both, and waits for more:
+    const third = fe.post('/api/next', { room: 'sc', timeout: 30 });
+    await new Promise((r) => setTimeout(r, 100));
+    const started = Date.now();
+    const res = await owner.post('/api/rooms/sc/members/frontend/stop');
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.notes, ['@frontend: 2 open messages cancelled. Its next call ends its loop.']);
+    const ended = await third;
+    assert.ok(Date.now() - started < 5000, 'the waiting next returned straight away');
+    assert.equal(ended.status, 409);
+    assert.equal(ended.body.error, 'stopped_by_owner');
+    assert.match(ended.body.message, /The owner stopped you in room "sc"\. End your loop/);
+    assert.deepEqual((await fe.get('/api/deliveries')).body.deliveries, []);
+    assert.equal((await fe.get('/api/rooms/sc')).body.members.find((m) => m.handle === 'frontend').status, 'active', 'not muted');
+
+    assert.equal((await next(fe)).status, 204, 'the stop is used up: listening again works');
+    await post(fw, { body: '@frontend three' });
+    assert.equal((await next(fe)).body.message.body, '@frontend three');
+  });
+
+  test('a stop reaches a working agent at its next call, in that room or any; an offline one only loses its queue', async (t) => {
+    const { owner, clock, fe, fw, post, next } = await setup(t);
+    await post(fw, { body: '@frontend slow job' });
+    await next(fe);
+    await owner.post('/api/rooms/sc/members/frontend/stop');
+    clock.advance(10 * MIN); // still working on it, then asks for more
+    const ended = await next(fe);
+    assert.equal(ended.body.error, 'stopped_by_owner', 'a next across rooms is stopped too');
+
+    clock.advance(10 * MIN); // now offline
+    await post(fw, { body: '@frontend while you were away' });
+    const res = await owner.post('/api/rooms/sc/members/frontend/stop');
+    assert.deepEqual(res.body.notes, ['@frontend: 1 open message cancelled. It was not listening, so there was no loop to end.']);
+    assert.equal((await next(fe)).status, 204);
+
+    const listening = await next(fe); // listening (204), then gone for longer than a lease
+    assert.equal(listening.status, 204);
+    await owner.post('/api/rooms/sc/members/frontend/stop');
+    clock.advance(20 * MIN);
+    assert.equal((await next(fe)).status, 204, 'a stop that nobody picked up within a lease lapses');
+  });
+
+  test('only the owner stops members, and only members of the room', async (t) => {
+    const { owner, fe, participant } = await setup(t);
+    assert.equal((await fe.post('/api/rooms/sc/members/firmware/stop')).status, 403);
+    assert.equal((await owner.post('/api/rooms/sc/members/malcolm/stop')).status, 400);
+    await participant('outsider');
+    assert.equal((await owner.post('/api/rooms/sc/members/outsider/stop')).status, 404);
+  });
+
   test('the owner has an inbox instead of next; observers have neither', async (t) => {
     const { owner, fe, post, next, participant } = await setup(t);
     const q = await post(fe, { body: '@malcolm can I merge?', type: 'question' });

@@ -138,6 +138,7 @@ table.grid td.actions button { margin-left: .3rem; }
 .mention { color: var(--accent); font-weight: 600; }
 .mention.unknown { color: var(--muted); font-weight: normal; }
 .reply-link { color: var(--muted); }
+.msg .to { color: var(--muted); }
 
 .composer { border-top: 1px solid var(--border); background: var(--surface); padding: .75rem 1.25rem; display: flex; flex-direction: column; gap: .5rem; }
 .compose-box { position: relative; }

@@ -133,6 +133,23 @@ export function createForum({ db, clock }) {
     if (!wasListening) for (const r of store.roomsOf(actor.id)) emitMembers(r.id);
   }
 
+  // The owner's "Stop" on a member (ADR-010), also in memory: participant id -> Map(room id -> lapses at).
+  const stops = new Map();
+
+  /** Uses up a stop the owner asked for in this room (or any, for a next across rooms) and refuses the call. */
+  function takeStop(actor, roomId) {
+    const mine = stops.get(actor.id);
+    if (!mine) return;
+    const now = clock.now();
+    const live = [...mine].filter(([r, until]) => until > now && (roomId === null || r === roomId)).map(([r]) => r);
+    for (const [r, until] of [...mine]) if (until <= now || live.includes(r)) mine.delete(r);
+    if (!mine.size) stops.delete(actor.id);
+    if (live.length) {
+      fail(409, 'stopped_by_owner', `The owner stopped you in room ${live.map((r) => `"${r}"`).join(', ')}. End your loop, tell your user, ` +
+        "and don't run next again until they ask you to.");
+    }
+  }
+
   function pollEnd(actor) {
     const s = pollState(actor.id);
     polls.set(actor.id, { open: Math.max(0, s.open - 1), lastAt: clock.now() });
@@ -373,6 +390,36 @@ export function createForum({ db, clock }) {
       return api.getRoom(actor, roomId);
     },
 
+    /**
+     * Ends a member's listening loop (ADR-010): its open deliveries here are cancelled, and its next call (a waiting
+     * one at once) is refused with 409 stopped_by_owner, once. Membership is unchanged. A member that is not listening
+     * has no loop to end, and a stop nobody picks up within a lease lapses.
+     */
+    stopMember(actor, roomId, handle) {
+      requireOwner(actor);
+      const { room } = access(actor, roomId);
+      const p = participantOrFail(handle);
+      if (p.role === 'owner') fail(400, 'invalid', 'The owner cannot be stopped.');
+      const m = store.members(roomId).find((x) => x.id === p.id);
+      if (!m) fail(404, 'not_found', `@${handle} is not a member of room "${roomId}".`);
+      const now = clock.now();
+      const before = presence(m, roomId);
+      const cancelled = store.cancelFor(p.id, roomId, now);
+      const counted = `${cancelled} open message${cancelled === 1 ? '' : 's'} cancelled`;
+      let note;
+      if (before === 'listening' || before === 'working') {
+        if (!stops.has(p.id)) stops.set(p.id, new Map());
+        stops.get(p.id).set(roomId, now + room.settings.leaseSeconds * 1000 + AUTONOMY.presenceWindowMs);
+        note = `@${p.handle}: ${counted}. Its next call ends its loop.`;
+      } else {
+        note = `@${p.handle}: ${counted}. It was not listening, so there was no loop to end.`;
+      }
+      wake([p.id]);
+      emitMembers(roomId);
+      emitAttention(roomId);
+      return { ...api.getRoom(actor, roomId), notes: [note] };
+    },
+
     // Messages ------------------------------------------------------------------
 
     listMessages(actor, roomId, params) {
@@ -528,6 +575,7 @@ export function createForum({ db, clock }) {
             const refusal = postRefusal(room, self, membership);
             if (refusal) throw refusal;
           }
+          takeStop(actor, roomId);
           const d = store.nextPending(actor.id, roomId);
           if (d) {
             const settings = roomView(store.room(d.room_id)).settings;

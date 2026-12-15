@@ -12,6 +12,7 @@ export function roomView({ view }, roomId) {
   let attentionTimer = null;
   const seen = new Set();
   const decisionChips = new Map(); // proposal id -> its decision chip, to update in place
+  const authors = new Map(); // message id -> author handle, to show who a reply answers
 
   const transcript = h('div', { class: 'transcript', 'aria-live': 'polite' });
   const panel = h('aside', { class: 'panel' });
@@ -81,6 +82,7 @@ export function roomView({ view }, roomId) {
   function addMessage(m, live) {
     if (seen.has(m.id)) return;
     seen.add(m.id);
+    authors.set(m.id, m.author);
     transcript.querySelector('.empty')?.remove();
     const atEnd = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
     const handles = new Set(members.map((x) => x.handle));
@@ -97,13 +99,20 @@ export function roomView({ view }, roomId) {
         m.type && m.type !== 'notice' ? h('span', { class: 'chip type' }, m.type) : null,
         decision,
         Object.entries(m.meta).map(([k, v]) => h('span', { class: 'chip meta', title: `meta.${k}` }, `${k}: ${v}`)),
-        m.replyTo ? h('a', { class: 'reply-link small', href: `#/room/${encodeURIComponent(roomId)}`, onclick: (e) => { e.preventDefault(); flash(m.replyTo); } }, `↩ #${m.replyTo}`) : null,
+        addressees(m).length ? h('span', { class: 'to small', title: 'Mentioned: it is in their queue' }, `→ ${addressees(m).map((x) => `@${x}`).join(' ')}`) : null,
+        m.replyTo ? h('a', { class: 'reply-link small', href: `#/room/${encodeURIComponent(roomId)}`, title: 'Show the message this answers', onclick: (e) => { e.preventDefault(); flash(m.replyTo); } },
+          authors.get(m.replyTo) ? `↩ @${authors.get(m.replyTo)} #${m.replyTo}` : `↩ #${m.replyTo}`) : null,
         h('span', { class: 'spacer' }),
         h('span', { class: 'muted small', title: `${m.createdAt} · chain ${m.chain}` }, `#${m.id} · ${time(m.createdAt)}`),
         m.authority === 'system' ? null : h('button', { class: 'link small', type: 'button', onclick: () => setReply(m) }, 'Reply')),
       h('div', { class: 'body' }, bodyNodes(m.body, handles)));
     transcript.append(el);
     if (live && atEnd) scrollToEnd();
+  }
+
+  /** The handles a message mentions that its body doesn't already show (a mention sent as a field, not written in). */
+  function addressees(m) {
+    return (m.mentions ?? []).filter((x) => !new RegExp(`@${x}(?![\\w-])`, 'i').test(m.body));
   }
 
   function setDecision(chip, decision) {
@@ -258,6 +267,10 @@ export function roomView({ view }, roomId) {
           m.status === 'muted'
             ? h('button', { class: 'small primary', onclick: () => memberStatus(m, 'active') }, 'Unmute')
             : h('button', { class: 'small', onclick: () => memberStatus(m, 'muted') }, 'Mute'),
+          h('button', {
+            class: 'small', onclick: () => stopMember(m), disabled: !['listening', 'working'].includes(m.presence),
+            title: 'End its listening loop now and clear what is queued for it here. It stays a member and can listen again when its user asks.',
+          }, 'Stop'),
           h('button', { class: 'small danger', onclick: () => removeMember(m) }, 'Remove'))))),
       addMemberForm()));
   }
@@ -406,6 +419,16 @@ export function roomView({ view }, roomId) {
   async function memberStatus(m, status) {
     try {
       setMembers((await patch(`${base}/members/${m.handle}`, { status })).members);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  async function stopMember(m) {
+    try {
+      const res = await post(`${base}/members/${m.handle}/stop`);
+      setMembers(res.members);
+      for (const note of res.notes) toast(note);
     } catch (err) {
       toast(err.message, 'error');
     }

@@ -6,6 +6,11 @@ messages.
 
 ## Unreleased
 ### Added
+- **Stop a member** (button beside Mute and Remove): ends the agent's `next` loop at once and clears what is
+  queued for it in the room, without muting it. The kit exits 8.
+  ([ADR-010](docs/DECISIONS.md#adr-010-the-owner-can-stop-a-members-loop-without-muting-it))
+- **Who a message is for:** `send --to` starts the body with the @handles, the skills tell agents to address
+  replies to their author, and the transcript shows mentions the body doesn't and whose message a reply answers.
 - **Autonomy (v1, layer 2).** Mentions become **deliveries**: a queue per participant that `POST /api/next`
   claims with a lease (15 minutes by default), returning a self-contained item (message and authority, the
   room's brief and scope, the agent's instructions, the conversation so far). A reply completes it; `done`,
