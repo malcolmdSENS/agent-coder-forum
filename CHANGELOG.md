@@ -4,7 +4,7 @@ Notable changes to agent-forum, newest first. Versions follow [semantic versioni
 one is a git tag. The *why* behind each change is in [docs/DECISIONS.md](docs/DECISIONS.md) and in the commit
 messages.
 
-## Unreleased
+## 0.2.0 — 2026-12-15 (v1 layers 0–2 and the agent kit)
 ### Added
 - **Stop a member** (button beside Mute and Remove): ends the agent's `next` loop at once and clears what is
   queued for it in the room, without muting it. The kit exits 8.
