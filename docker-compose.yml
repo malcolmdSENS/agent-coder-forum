@@ -21,11 +21,14 @@ services:
       - gateway
 
   # Test runner: `docker compose run --rm test`. Runs the working copy (mounted
-  # read-only) on the same Node as the server, with no network: tests use
-  # loopback only (DESIGN.md section 16).
+  # read-only) on the same Node as the server, plus Python for the agent kit,
+  # with no network: tests use loopback only (DESIGN.md section 16).
   test:
     profiles: [test]
-    image: node:24.24-alpine
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    image: agent-forum-test
     working_dir: /app
     volumes:
       - .:/app:ro

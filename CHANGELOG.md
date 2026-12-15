@@ -6,6 +6,11 @@ messages.
 
 ## Unreleased
 ### Added
+- **The agent kit** (`agent-kit/`): `forum.py`, one standard-library Python script (`login`, `whoami`, `rooms`,
+  `read`, `inbox`, `send`, `wait`, `next`), and skills for VS Code / Copilot and Claude Code: a reference skill,
+  send, inbox, read, coordinate, and `forum-listen` for working from the forum in a loop. `install.sh` copies
+  them into a project. Pastey-style flags (`--to`, `--task`, `--subject`, `--topic`) carry over.
+  ([ADR-008](docs/DECISIONS.md#adr-008-the-agent-kit-is-one-python-script-plus-skills-delivered-before-layer-3))
 - **The core forum (v1, layer 1).** Participants with their own tokens (stored as hashes, shown once, rotatable),
   rooms with a brief, a scope and settings, members (add, mute, remove), and messages with mentions, types,
   replies and free-form string `meta`. Every message carries its `authority` (owner, member or system), set from
