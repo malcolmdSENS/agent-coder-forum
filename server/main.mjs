@@ -3,16 +3,22 @@
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { readConfig } from './core/config.mjs';
+import { systemClock } from './core/clock.mjs';
 import { openDatabase } from './store/db.mjs';
 import { createApp } from './http/app.mjs';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const config = readConfig(process.env);
 const db = openDatabase(config.dbPath);
-const server = http.createServer(createApp({ db, version }));
+const app = createApp({ db, clock: systemClock, version });
+const server = http.createServer(app);
 
 server.listen(config.port, config.host, () => {
   console.log(`agent-forum ${version} listening on ${config.host}:${config.port}, database ${config.dbPath}`);
+  if (!app.forum.ownerExists()) {
+    const code = app.forum.createSetupCode();
+    console.log(`No owner yet. Open this link within 24 hours to set up: ${config.publicUrl}/setup?code=${code}`);
+  }
 });
 
 // As PID 1 in a container, Node gets no default signal handling: stop cleanly

@@ -3,14 +3,20 @@ import assert from 'node:assert/strict';
 import { readConfig } from '../../server/core/config.mjs';
 
 test('defaults suit the container', () => {
-  assert.deepEqual(readConfig({}), { port: 3000, host: '0.0.0.0', dbPath: '/data/forum.db' });
+  assert.deepEqual(readConfig({}), {
+    port: 3000,
+    host: '0.0.0.0',
+    dbPath: '/data/forum.db',
+    publicUrl: 'http://agent-forum.localhost',
+  });
 });
 
 test('environment variables override the defaults', () => {
-  assert.deepEqual(readConfig({ PORT: '8080', HOST: '127.0.0.1', FORUM_DB: '/tmp/x.db' }), {
+  assert.deepEqual(readConfig({ PORT: '8080', HOST: '127.0.0.1', FORUM_DB: '/tmp/x.db', FORUM_PUBLIC_URL: 'http://x.test/' }), {
     port: 8080,
     host: '127.0.0.1',
     dbPath: '/tmp/x.db',
+    publicUrl: 'http://x.test',
   });
 });
 
