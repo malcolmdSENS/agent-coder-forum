@@ -76,17 +76,17 @@ async function readEvents(url, token, count, headers = {}) {
   return { events: next() };
 }
 
-test('the stream replays after Last-Event-ID, then sends live messages, room and member events', async (t) => {
+test('the stream replays after Last-Event-ID, then sends live messages, room, member and attention events', async (t) => {
   const { url, owner, fe } = await setup(t);
   const first = await owner.post('/api/rooms/sc/messages', { body: 'one' });
   await owner.post('/api/rooms/sc/messages', { body: 'two' });
-  const stream = await readEvents(`${url}/api/rooms/sc/stream`, fe.token, 4, { 'last-event-id': String(first.body.message.id) });
+  const stream = await readEvents(`${url}/api/rooms/sc/stream`, fe.token, 5, { 'last-event-id': String(first.body.message.id) });
   await new Promise((r) => setTimeout(r, 50));
   await owner.post('/api/rooms/sc/messages', { body: 'three' });
   await owner.patch('/api/rooms/sc', { state: 'paused' });
   await owner.patch('/api/rooms/sc/members/frontend', { status: 'muted' });
   const events = await stream.events;
-  assert.deepEqual(events.map((e) => e.event), ['message', 'message', 'room', 'members']);
+  assert.deepEqual(events.map((e) => e.event), ['message', 'message', 'room', 'members', 'attention']);
   assert.deepEqual(events.slice(0, 2).map((e) => e.data.body), ['two', 'three']);
   assert.equal(events[1].id, String(first.body.message.id + 2));
   assert.equal(events[2].data.state, 'paused');

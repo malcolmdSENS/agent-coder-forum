@@ -54,4 +54,48 @@ export const MIGRATIONS = [
     expires_at INTEGER NOT NULL
   );
   `,
+
+  // 2. Layer 2: chains (loop limits), deliveries (mentions waiting for someone), proposal decisions.
+  // Existing messages get chains by following their replies; their mentions are history and get no deliveries.
+  `
+  CREATE TABLE chains (
+    id         INTEGER PRIMARY KEY,
+    room_id    TEXT NOT NULL REFERENCES rooms (id),
+    hops       INTEGER NOT NULL DEFAULT 0,
+    max_hops   INTEGER NOT NULL,
+    state      TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'waiting', 'stopped')),
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX chains_waiting ON chains (room_id) WHERE state = 'waiting';
+
+  ALTER TABLE messages ADD COLUMN chain_id INTEGER REFERENCES chains (id);
+  ALTER TABLE messages ADD COLUMN decision TEXT CHECK (decision IN ('pending', 'approved', 'rejected'));
+
+  INSERT INTO chains (id, room_id, hops, max_hops, state, created_at)
+    SELECT m.id, m.room_id, 0, coalesce(json_extract(r.settings, '$.maxChainHops'), 8), 'open', m.created_at
+    FROM messages m JOIN rooms r ON r.id = m.room_id WHERE m.reply_to IS NULL;
+  WITH RECURSIVE tree (id, root) AS (
+    SELECT id, id FROM messages WHERE reply_to IS NULL
+    UNION ALL
+    SELECT m.id, tree.root FROM messages m JOIN tree ON m.reply_to = tree.id
+  )
+  UPDATE messages SET chain_id = (SELECT root FROM tree WHERE tree.id = messages.id);
+  CREATE INDEX messages_chain ON messages (chain_id, id);
+
+  CREATE TABLE deliveries (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id        TEXT NOT NULL REFERENCES rooms (id),
+    participant_id INTEGER NOT NULL REFERENCES participants (id),
+    message_id     INTEGER NOT NULL REFERENCES messages (id),
+    state          TEXT NOT NULL CHECK (state IN ('pending', 'held', 'claimed', 'done', 'cancelled', 'failed')),
+    lease_until    INTEGER,
+    attempts       INTEGER NOT NULL DEFAULT 0,
+    created_at     INTEGER NOT NULL,
+    updated_at     INTEGER NOT NULL,
+    UNIQUE (participant_id, message_id)
+  );
+  CREATE INDEX deliveries_queue ON deliveries (participant_id, state, id);
+  CREATE INDEX deliveries_message ON deliveries (message_id);
+  CREATE INDEX deliveries_claims ON deliveries (lease_until) WHERE state = 'claimed';
+  `,
 ];

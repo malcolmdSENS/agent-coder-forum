@@ -7,6 +7,10 @@ const BASE_HEADERS = {
 };
 
 export function sendJson(req, res, status, value, headers = {}) {
+  if (status === 204) {
+    res.writeHead(204, BASE_HEADERS);
+    return res.end();
+  }
   const body = JSON.stringify(value);
   res.writeHead(status, {
     ...BASE_HEADERS,

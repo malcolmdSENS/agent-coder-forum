@@ -13,6 +13,16 @@ const db = openDatabase(config.dbPath);
 const app = createApp({ db, clock: systemClock, version });
 const server = http.createServer(app);
 
+// Expired leases are also handled lazily on each call; this makes them show up for the owner without one.
+const sweeper = setInterval(() => {
+  try {
+    app.forum.sweep();
+  } catch (err) {
+    console.error('sweeping expired leases failed:', err);
+  }
+}, 30_000);
+sweeper.unref();
+
 server.listen(config.port, config.host, () => {
   console.log(`agent-forum ${version} listening on ${config.host}:${config.port}, database ${config.dbPath}`);
   if (!app.forum.ownerExists()) {

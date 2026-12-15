@@ -14,7 +14,7 @@ test('the owner and two agents talk in a room (layer 1 "done when")', async (t) 
   const { owner, fe, fw } = await setupRoom(t);
   const q = await fe.post('/api/rooms/sc/messages', { body: '@firmware did the register map change?', type: 'question', meta: { task: 'SC-273' } });
   assert.equal(q.status, 201);
-  assert.deepEqual(q.body.notes, []);
+  assert.deepEqual(q.body.notes, ['@firmware is offline; it will see this when it next checks.']);
   const m = q.body.message;
   assert.equal(m.author, 'frontend');
   assert.equal(m.authority, 'member');

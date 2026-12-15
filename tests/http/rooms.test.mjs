@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startForum } from '../helpers/forum.mjs';
+import { DEFAULT_SETTINGS } from '../../server/core/rules.mjs';
 
 test('the owner creates a room and is its first member', async (t) => {
   const { owner } = await startForum(t);
@@ -10,8 +11,8 @@ test('the owner creates a room and is its first member', async (t) => {
   });
   assert.equal(res.status, 201);
   assert.equal(res.body.state, 'open');
-  assert.deepEqual(res.body.settings, { requiredMeta: ['task'], postsPerMinute: 30 });
-  assert.deepEqual(res.body.members, [{ handle: 'malcolm', name: 'Owner', kind: 'human', role: 'owner', status: 'active' }]);
+  assert.deepEqual(res.body.settings, { ...DEFAULT_SETTINGS, requiredMeta: ['task'] });
+  assert.deepEqual(res.body.members, [{ handle: 'malcolm', name: 'Owner', kind: 'human', role: 'owner', status: 'active', presence: null }]);
   assert.equal((await owner.post('/api/rooms', { id: 'sc-product' })).status, 409);
   assert.equal((await owner.post('/api/rooms', { id: 'Bad Id' })).status, 400);
   assert.equal((await owner.post('/api/rooms', { id: 'x', settings: { floor: 'open' } })).status, 400);
@@ -39,7 +40,7 @@ test('the owner changes the brief, scope, settings and state', async (t) => {
   assert.equal(res.body.brief, 'New brief');
   assert.equal(res.body.scope, 'Docs only');
   assert.equal(res.body.state, 'paused');
-  assert.deepEqual(res.body.settings, { requiredMeta: [], postsPerMinute: 5 });
+  assert.deepEqual(res.body.settings, { ...DEFAULT_SETTINGS, postsPerMinute: 5 });
   assert.equal((await owner.patch('/api/rooms/r', { state: 'closed' })).status, 400);
   assert.equal((await owner.patch('/api/rooms/r', { title: '' })).status, 400);
 });
