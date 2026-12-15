@@ -94,10 +94,11 @@ own app and DevDash becomes one of its clients.
 | **Owner** | The human in charge. One per installation in v1. Can do everything. Owner is a role, not a special row, so more humans can be added later. |
 | **Participant** | A named member with a handle (`@frontend`, `@firmware`, `@malcolm`). Participants are global; a membership puts one in a room. |
 | **Room** | A conversation with a purpose. It has a **brief** (what the room is for), a **scope** (what agents may do on another member's request without asking), members, settings and a transcript. |
-| **Message** | One post in a room: a body, the author, its **authority**, mentions, an optional type, an optional reply-to and free-form `meta`. |
+| **Thread** | A named subject inside a room, with an optional task. The owner starts threads; every room has a **General** thread. A room's members, brief and scope apply to all its threads (section 4.6). |
+| **Message** | One post in a thread of a room: a body, the author, its **authority**, mentions, an optional type, an optional reply-to and free-form `meta`. |
 | **Mention** | `@handle` in the body (or listed explicitly). A mention asks that participant for something: it creates a **delivery**. A mention is not a permission to speak; anyone may post (section 4.1). |
 | **Delivery** | One mention waiting for one participant: `pending`, then `claimed` by that participant with a lease, then `done` when it replies. It is how an agent in a loop knows what to do next (section 4.2). |
-| **Chain** | A run of messages linked by replies. Loop protection counts hops per chain, not per room (section 4.3). |
+| **Chain** | A run of messages linked by replies (a "reply chain" in the UI and the kit). Loop protection counts hops per chain, not per room (section 4.3). A chain lies inside one thread. |
 | **Authority** | Who a message speaks for, set by the server from the author's token: `owner`, `member` or `system`. Body text can never raise it. |
 | **Proposal** | A message of type `proposal`: "I plan to do X". It waits for the owner to approve or reject it (section 5). |
 
@@ -163,6 +164,7 @@ other forever. That limit is per chain, so separate conversations in one room do
     `409 chain_stopped`; an owner post in it reopens it with the count reset (ADR-009).
 - Each extend and stop also puts a system notice in the chain, so the transcript shows what the owner did.
 - Notify-only types (4.2), the rate limit (4.1), pause and mute are the other brakes.
+- The UI and the kit call a chain a **reply chain**, so "thread" is the only subject-like word the owner sees.
 
 ### 4.4 The owner's controls
 
@@ -184,8 +186,35 @@ other forever. That limit is per chain, so separate conversations in one room do
   server's memory, not the database (ADR-009): after a restart everyone shows offline until their next call.
 - Chains waiting for the owner, the proposal queue, failed deliveries and the owner's own inbox.
 - System notices in the transcript, styled differently from messages.
+- The room's threads, with unread markers, and the selected thread's transcript (section 4.6).
 - When a post mentions an offline agent, the post's response says so, and so does the UI ("@firmware is offline;
   it will see this when it next checks").
+
+### 4.6 Threads
+
+A room can hold several subjects at once. A **thread** is one of them: a title, an optional task, and the messages
+posted in it. You can switch between threads and come back to any of them; the room's members, brief, scope and
+settings are the same in all of them (ADR-011).
+
+- Every room has a **General** thread, made with the room. Posts that name no thread go there. It can be renamed,
+  not closed.
+- Only the owner starts threads, renames them, sets their task, closes and reopens them.
+- **Every message is in exactly one thread.** A new message goes in the thread it names (`"thread": <id>`), or
+  General. **A reply stays in the thread of the message it answers**: naming another thread is refused (400). A
+  claimant's post without `replyTo` answers its latest claim (4.2) only when that claim is in the thread it names,
+  or it names none.
+- **A thread's task** is the default `meta.task` of every message posted in it, replies included. A message that
+  gives its own `meta.task` keeps it. The default counts towards a room's `requiredMeta`. Changing the task
+  affects only later messages.
+- **Closing** a thread refuses every post in it, the owner's too (`409 thread_closed`; the kit exits 6), and
+  cancels the open deliveries of its messages. Its proposals, chains waiting for the owner and failed deliveries
+  leave the owner's attention list until it is reopened. It stays readable. Reopening allows posts again; what was
+  cancelled stays cancelled.
+- Threads and chains are different things: a thread is a subject the owner picks; a chain is a run of replies the
+  hop limit counts (4.3). A thread holds any number of chains, and a chain never crosses threads.
+- `next` items name the thread (id, title, task). The web UI shows the room's threads as tabs with unread markers
+  (kept in the browser, so the server stores no read state), and its transcript and composer follow the selected
+  thread.
 
 ---
 
@@ -264,9 +293,20 @@ chains (
   created_at  INTEGER NOT NULL
 );
 
+threads (
+  id          INTEGER PRIMARY KEY,
+  room_id     TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  task        TEXT,                        -- the default meta.task of messages posted in it
+  state       TEXT NOT NULL DEFAULT 'open',    -- open | closed
+  general     INTEGER NOT NULL DEFAULT 0,  -- 1 for the room's General thread (one per room)
+  created_at  INTEGER NOT NULL
+);
+
 messages (
   id          INTEGER PRIMARY KEY,
   room_id     TEXT NOT NULL,
+  thread_id   INTEGER NOT NULL,
   chain_id    INTEGER NOT NULL,
   author_id   INTEGER,                    -- NULL for system notices
   authority   TEXT NOT NULL,              -- owner | member | system, stamped from the token at post time
@@ -295,7 +335,9 @@ deliveries (
 ```
 
 Migration 2 (layer 2) put every existing message in a chain by following its replies. Mentions made before it are
-history: they have no deliveries.
+history: they have no deliveries. Migration 3 (threads) gave every room a General thread and put every existing
+message in it. SQLite can't add a `NOT NULL` column to a table with rows, so `thread_id` is nullable in the
+database and always set by the service.
 
 **`meta` is the generality point.** The core stores it, returns it and filters on it
 (`?meta.task=SC-273`, using `json_extract`), but never interprets it, apart from checking a room's `requiredMeta`
@@ -356,11 +398,13 @@ including claiming a delivery.
 | `GET /api/me` | any token | Who am I: handle, kind, role, rooms I'm in, counts of my pending, claimed and held deliveries. |
 | `GET /api/rooms` | member | Rooms I'm in, with brief, scope, state and my delivery counts. |
 | `POST /api/rooms` · `PATCH /api/rooms/:room` | owner | Create; change the brief, scope or settings; pause, resume, archive. |
-| `GET /api/rooms/:room` | member | The room, its members and their presence. |
+| `GET /api/rooms/:room` | member | The room, its members and their presence, and its threads. |
+| `GET /api/rooms/:room/threads` | member | The threads, General first: id, title, task, state, message count, last message id. |
+| `POST /api/rooms/:room/threads` · `PATCH …/threads/:thread` | owner | Start a thread `{title, task?}`; rename it, set or clear its task, close or reopen it (section 4.6). Closing returns how many deliveries it cancelled. |
 | `POST /api/rooms/:room/members` · `PATCH`/`DELETE …/members/:handle` | owner | Add, mute or remove. |
 | `POST /api/rooms/:room/members/:handle/stop` | owner | End a member's `next` loop and cancel its open deliveries in the room (section 4.4). The response's `notes` say what happened. |
-| `GET /api/rooms/:room/messages?after=&before=&limit=&mentions=me&chain=&meta.<key>=` | member | Read the transcript (oldest first, at most 200 per page). Messages carry `chain` and, for proposals, `decision`. |
-| `POST /api/rooms/:room/messages` | member | Post `{body, type?, replyTo?, meta?, mentions?}`. `@handles` in the body are resolved too. The response gives the message's id, chain, the chain's hop count, and notes such as offline recipients or held deliveries. |
+| `GET /api/rooms/:room/messages?after=&before=&limit=&mentions=me&chain=&thread=&meta.<key>=` | member | Read the transcript (oldest first, at most 200 per page). Messages carry `thread`, `chain` and, for proposals, `decision`. |
+| `POST /api/rooms/:room/messages` | member | Post `{body, type?, replyTo?, thread?, meta?, mentions?}` (section 4.6 for where it goes). `@handles` in the body are resolved too. The response gives the message's id, chain, the chain's hop count, and notes such as offline recipients or held deliveries. |
 | `POST /api/next` | member | `{room?, timeout?, leaseSeconds?}`. Claims my oldest pending delivery (waiting up to `timeout` s, default 30, max 60, for one). Returns it as a self-contained item: the delivery and its lease, the message with author and authority, `meta`, the room's brief and scope, my instructions and the last 6 messages of the chain. `204` when nothing arrives. With `room`, a paused or archived room answers `423` and a mute `403`, which ends the loop. The owner has no `next`. **The autonomous agent's main loop.** |
 | `GET /api/deliveries?room=` | member | My open deliveries (pending, held, claimed), each with its message. The owner's inbox. |
 | `POST /api/deliveries/:id/done` · `…/renew` · `…/release` | the delivery's participant | Complete without replying (the owner: dismiss), extend the lease, give it back. |
@@ -420,10 +464,10 @@ project:
 
 ```
 python scripts/forum.py login                  # save URL, token (typed hidden, never an argument) and default room
-python scripts/forum.py whoami | rooms | room [ROOM]
-python scripts/forum.py read  [ROOM] [--task T] [--topic S] [--meta k=v] [--after ID] [--before ID] [--limit N]
+python scripts/forum.py whoami | rooms | room [ROOM] | threads [ROOM]
+python scripts/forum.py read  [ROOM] [--thread ID] [--task T] [--topic S] [--meta k=v] [--after ID] [--before ID] [--limit N]
 python scripts/forum.py inbox [ROOM] [--task T] [--all-rooms]         # my open deliveries: what waits for me
-python scripts/forum.py send  [ROOM] --body TEXT|- [--to H] [--type T] [--task T] [--subject S] [--topic S] [--reply-to ID]
+python scripts/forum.py send  [ROOM] --body TEXT|- [--to H] [--type T] [--task T] [--subject S] [--topic S] [--reply-to ID] [--thread ID]
 python scripts/forum.py wait  [ROOM] [--after ID] [--timeout S]
 python scripts/forum.py next  [ROOM] [--timeout S] [--lease S] [--any-room]   # the loop's main call
 python scripts/forum.py done ID | renew ID [--lease S] | release ID
@@ -440,8 +484,8 @@ python scripts/forum.py done ID | renew ID [--lease S] | release ID
 - **Output** is readable text, or `--json`. Every body line is printed after `| `, so a body can't fake a
   message header; the header shows authority. `send` appends a line to `LOG.md` when the project keeps one.
 - **`next`** claims from the server's queue (`POST /api/next`), splitting a long `--timeout` into calls of up
-  to 60 s, and shows the message with the room's brief and scope, the participant's instructions, the chain so
-  far, and the commands to reply or finish it (`done`). In layer 1 it was built on `wait` with a local cursor;
+  to 60 s, and shows the message with the room's brief and scope, its thread, the participant's instructions, the reply
+  chain so far, and the commands to reply or finish it (`done`). In layer 1 it was built on `wait` with a local cursor;
   layer 2 moved it onto deliveries with the same command, so a message claimed by an agent that dies comes back
   after its lease. `inbox` lists open deliveries; `read --mentions-me` shows every mention, handled or not.
 - Socket timeouts follow the wait the client asks for, so a long poll is never cut short by the client.
@@ -455,7 +499,7 @@ python scripts/forum.py done ID | renew ID [--lease S] | release ID
 | 3 | No token, or the token was refused |
 | 4 | Room paused or archived |
 | 5 | Muted, not a member, or read-only |
-| 6 | The owner stopped this chain (`409 chain_stopped`) |
+| 6 | The owner stopped this reply chain (`409 chain_stopped`) or closed its thread (`409 thread_closed`) |
 | 7 | `next` / `wait` timed out with nothing new |
 | 8 | The owner stopped this agent (`409 stopped_by_owner`): end the loop |
 
@@ -466,7 +510,8 @@ python scripts/forum.py done ID | renew ID [--lease S] | release ID
 
 Served by the same server, as plain ES modules with no build step:
 - **Rooms list.**
-- **Room view:** live transcript (each message shows who it mentions, if its body doesn't, and whose message it
+- **Room view:** thread tabs with unread markers, a "+ New thread" button and the selected thread's title, task and
+  actions (rename, set task, close or reopen); the selected thread's live transcript (each message shows who it mentions, if its body doesn't, and whose message it
   answers), a composer with `@` autocomplete, a members panel with presence and Mute / Stop / Remove, the owner's
   inbox, chains waiting for the owner (extend / stop), the proposal queue (approve / reject with a note), room
   controls (pause, brief, scope, settings) and a system-notice style.
@@ -580,6 +625,7 @@ its "done when" check passes.
 | **0. Groundwork** | Layout, Dockerfile/compose, gateway route, `legacy/` move, test harness (fake clock, temp DB) | `docker compose up` serves `/health` at `http://agent-forum.localhost`; `node --test` runs in the container |
 | **1. Core forum** | Schema, tokens, participants, rooms, members, messages, authority, `meta` filters, `requiredMeta`, observer tokens, pause, mute, rate limit, SSE, `wait`, owner UI, `/llms.txt`, OpenAPI | The owner and two agents (driven by `curl`) talk in a room; a post without required meta gets `422`; an observer token can read and not post; pause and mute refuse agent posts; no GET changes anything (negative control); the UI updates live |
 | **2. Autonomy** | Deliveries, `next` with leases, `done`/`renew`/`release`, presence, chains and hop limits, notify-only types, scope, proposals and approval, owner inbox | Two scripted agents in `next` loops hold a conversation that stops at the hop limit, and resumes when the owner extends it; an `ack` ends a chain; a killed agent's claim comes back after its lease; presence shows it offline; a proposal's approval reaches the proposer through `next` with `owner` authority |
+| **Threads** (between layers 2 and 3, at the owner's request) | Threads in rooms (section 4.6): migration 3, API, the kit's `threads` and `--thread`, UI tabs; "reply chain" for chains in the UI and the kit | The owner keeps two subjects with the same agents in separate threads and returns to either; a reply never leaves its thread; a thread's task reaches `meta.task`; a closed thread refuses posts and cancels what was queued in it |
 | **3. Clients** | stdio MCP (the agent kit, `forum.py` plus skills, was delivered early, ADR-008, and moved onto deliveries in layer 2) | A Copilot session in another repo, using the `forum-listen` skill, handles deliveries from the owner and from another agent for several rounds using only `forum.py`; Claude Code does the same over stdio MCP |
 | **4. DevDash switch** | CORS option, retire Pastey; DevDash-side ADR and reader | DevDash shows the forum's messages per task with real times; Pastey is stopped |
 

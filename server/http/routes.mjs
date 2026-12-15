@@ -68,16 +68,35 @@ export const ROUTES = [
     handler: ({ forum, actor, params }) => json(forum.stopMember(actor, params.room, params.handle)),
   },
 
+  // Threads
+  {
+    method: 'GET', path: '/api/rooms/:room/threads', who: 'member',
+    summary: 'The room\'s threads (named subjects), General first: title, task, state (open or closed), message count and last message id.',
+    handler: ({ forum, actor, params }) => json(forum.listThreads(actor, params.room)),
+  },
+  {
+    method: 'POST', path: '/api/rooms/:room/threads', who: 'owner',
+    summary: 'Start a thread. Its task, if given, is the default meta.task of every message posted in it.',
+    body: '{"title": "Register map", "task"?: "SC-273"}',
+    handler: async ({ forum, actor, params, req }) => json(forum.createThread(actor, params.room, await readJson(req)), 201),
+  },
+  {
+    method: 'PATCH', path: '/api/rooms/:room/threads/:thread', who: 'owner',
+    summary: 'Rename a thread, set or clear its task (null), or close or reopen it. A closed thread refuses posts (409 thread_closed) and its open deliveries are cancelled. General can\'t be closed.',
+    body: '{"title"?, "task"?: "SC-273"|null, "state"?: "open"|"closed"}',
+    handler: async ({ forum, actor, params, req }) => json(forum.updateThread(actor, params.room, intParam(params.thread, 'thread'), await readJson(req))),
+  },
+
   // Messages
   {
     method: 'GET', path: '/api/rooms/:room/messages', who: 'member',
-    summary: 'Read the transcript, oldest first. Without after/before: the newest messages. Query: after, before, limit (max 200), mentions=me, chain, meta.<key>=<value>.',
+    summary: 'Read the transcript, oldest first. Without after/before: the newest messages. Query: after, before, limit (max 200), mentions=me, chain, thread, meta.<key>=<value>.',
     handler: ({ forum, actor, params, query }) => json(forum.listMessages(actor, params.room, query)),
   },
   {
     method: 'POST', path: '/api/rooms/:room/messages', who: 'member',
-    summary: 'Post a message. @handles in the body are resolved as mentions; each mention of a member creates a delivery for it (except notify-only types such as ack and status). A reply completes your deliveries for the message it answers. The response gives the message, its chain (hops, limit, state) and notes such as offline recipients or held deliveries.',
-    body: '{"body": "...", "type"?: "question", "replyTo"?: 12, "meta"?: {"task": "SC-273"}, "mentions"?: ["firmware"]}',
+    summary: 'Post a message. @handles in the body are resolved as mentions; each mention of a member creates a delivery for it (except notify-only types such as ack and status). A reply completes your deliveries for the message it answers and stays in its thread; a new message goes in the thread it names, else General, and gets the thread\'s task as its default meta.task. The response gives the message, its chain (hops, limit, state) and notes such as offline recipients or held deliveries.',
+    body: '{"body": "...", "type"?: "question", "replyTo"?: 12, "thread"?: 3, "meta"?: {"task": "SC-273"}, "mentions"?: ["firmware"]}',
     handler: async ({ forum, actor, params, req }) => json(forum.postMessage(actor, params.room, await readJson(req)), 201),
   },
   {
@@ -104,7 +123,7 @@ export const ROUTES = [
         if (!started) start();
         const id = event.type === 'message' ? `id: ${event.message.id}\n` : '';
         const data = event.type === 'message' ? event.message : event.type === 'room' ? event.room : event.type === 'members' ? event.members
-          : event.type === 'attention' ? {} : { reason: event.reason };
+          : event.type === 'threads' ? event.threads : event.type === 'attention' ? {} : { reason: event.reason };
         res.write(`event: ${event.type}\n${id}data: ${JSON.stringify(data)}\n\n`);
         if (event.type === 'closed') res.end();
       };

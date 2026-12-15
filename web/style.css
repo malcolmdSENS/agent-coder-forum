@@ -201,3 +201,14 @@ body.setup { align-items: center; justify-content: center; }
 .setup-card .token { margin: .5rem 0 1rem; }
 a.button { display: inline-block; background: var(--accent); color: #fff; padding: .45rem .9rem; border-radius: 6px; }
 a.button:hover { text-decoration: none; }
+
+/* Threads: tabs above the transcript, and the selected thread's title and actions */
+.thread-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .5rem 1.25rem; border-bottom: 1px solid var(--border); background: var(--surface); }
+.thread-tab { display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .6rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: .85rem; }
+.thread-tab.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.thread-tab.closed { color: var(--muted); font-style: italic; }
+.unread-dot { width: .45rem; height: .45rem; border-radius: 50%; background: var(--accent); }
+.thread-head { display: flex; align-items: center; gap: .5rem; padding: .4rem 1.25rem; border-bottom: 1px solid var(--border); font-size: .9rem; }
+.thread-head .spacer { flex: 1; }
+.snippet-link .chip { margin-right: .3rem; }
+button.link.danger { color: var(--danger); }

@@ -4,6 +4,19 @@ Notable changes to agent-forum, newest first. Versions follow [semantic versioni
 one is a git tag. The *why* behind each change is in [docs/DECISIONS.md](docs/DECISIONS.md) and in the commit
 messages.
 
+## Unreleased
+### Added
+- **Threads** in rooms: named subjects with the same members, which the owner starts, renames, gives an optional
+  task, closes and reopens. Every room has a General thread, which holds all earlier messages (migration 3). A
+  reply stays in its thread; a thread's task becomes the default `meta.task`; a closed thread refuses posts and
+  cancels what was queued in it. The web UI shows threads as tabs with unread markers; the agent kit gains
+  `threads`, `send --thread`, `read --thread`, and `next` names the thread.
+  ([ADR-011](docs/DECISIONS.md#adr-011-threads-are-subjects-inside-a-room-chains-stay-the-loop-brake))
+
+### Changed
+- Chains are called **reply chains** in the UI, the kit and the notes, so "conversation" no longer means two
+  things. Exit code 6 also covers a closed thread.
+
 ## 0.2.0 — 2026-12-15 (v1 layers 0–2 and the agent kit)
 ### Added
 - **Stop a member** (button beside Mute and Remove): ends the agent's `next` loop at once and clears what is

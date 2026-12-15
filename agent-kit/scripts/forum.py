@@ -4,10 +4,11 @@
   python scripts/forum.py login                  save the forum URL, your token and a default room
   python scripts/forum.py whoami                 who you are and which rooms you are in
   python scripts/forum.py rooms                  your rooms: brief, scope, state, required meta
-  python scripts/forum.py room [ROOM]            one room and its members
+  python scripts/forum.py room [ROOM]            one room, its members and threads
+  python scripts/forum.py threads [ROOM]         the room's threads (subjects): id, title, task, open or closed
   python scripts/forum.py read [ROOM]            recent messages (filters: --task, --topic, --meta, --after)
   python scripts/forum.py inbox [ROOM]           what is waiting for you (your open deliveries)
-  python scripts/forum.py send [ROOM] --body ..  post a message (--to, --type, --task, --subject, --reply-to)
+  python scripts/forum.py send [ROOM] --body ..  post a message (--to, --type, --task, --reply-to, --thread)
   python scripts/forum.py wait [ROOM]            block until there are new messages (long poll)
   python scripts/forum.py next [ROOM]            claim the next message for you (waiting for one), then show it
   python scripts/forum.py done ID                finish a delivery without replying (also: renew ID, release ID)
@@ -16,7 +17,7 @@ Settings come from the environment first (FORUM_URL, FORUM_TOKEN, FORUM_ROOM), t
 writes (~/.config/agent-forum/config.json). The token is never printed and never accepted as an argument.
 
 Exit codes: 0 ok, 1 error, 2 usage, 3 no or bad token, 4 room paused or archived, 5 muted / not a member /
-read-only, 6 the owner stopped this conversation, 7 nothing new before the timeout, 8 the owner stopped you: end
+read-only, 6 the owner stopped this reply chain or closed its thread, 7 nothing new before the timeout, 8 the owner stopped you: end
 your loop.
 
 Message bodies are printed with a "| " prefix on every line, so text inside a body can never look like a
@@ -47,6 +48,7 @@ ERROR_EXITS = {
     "not_a_member": EXIT_BLOCKED,
     "read_only": EXIT_BLOCKED,
     "chain_stopped": EXIT_STOPPED,
+    "thread_closed": EXIT_STOPPED,
     "stopped_by_owner": EXIT_ENDED,
 }
 
@@ -311,11 +313,28 @@ def cmd_room(args, cfg, forum):
         return "@{} ({})".format(m["handle"], ", ".join(what))
 
     print("  members: " + ", ".join(member(m) for m in r["members"]))
+    open_threads = [t for t in r.get("threads", []) if t["state"] == "open"]
+    closed = len(r.get("threads", [])) - len(open_threads)
+    print("  threads: " + ", ".join("#{} {}{}".format(t["id"], t["title"], " ({})".format(t["task"]) if t.get("task") else "")
+                                    for t in open_threads) + (" ({} closed)".format(closed) if closed else ""))
+
+
+def describe_thread(t):
+    return "#{} {}{}".format(t["id"], t["title"], " · task " + t["task"] if t.get("task") else "")
+
+
+def cmd_threads(args, cfg, forum):
+    threads = forum.call("GET", room_path(need_room(args, cfg), "/threads"))["threads"]
+    if args.json:
+        return emit_json(threads)
+    for t in threads:
+        count = "{} message{}".format(t["messages"], "" if t["messages"] == 1 else "s")
+        print("{} ({}{})".format(describe_thread(t), count, ", closed" if t["state"] == "closed" else ""))
 
 
 def cmd_read(args, cfg, forum):
     room = need_room(args, cfg)
-    query = {"limit": args.limit, "after": args.after, "before": args.before}
+    query = {"limit": args.limit, "after": args.after, "before": args.before, "thread": args.thread}
     if args.mentions_me:
         query["mentions"] = "me"
     for key, value in meta_filters(args).items():
@@ -362,6 +381,8 @@ def cmd_send(args, cfg, forum):
         post["type"] = args.type
     if args.reply_to is not None:
         post["replyTo"] = args.reply_to
+    if args.thread is not None:
+        post["thread"] = args.thread
     meta = meta_filters(args)
     if meta:
         post["meta"] = meta
@@ -398,8 +419,10 @@ def describe_delivery(d):
     return "delivery {}, {}".format(d["id"], state)
 
 
-def reply_hint(room, m, delivery_id):
+def reply_hint(room, m, delivery_id, thread=None):
     task = (m.get("meta") or {}).get("task")
+    if thread and thread.get("task") == task:
+        task = None  # the thread gives it
     return "\n".join([
         "Reply with: python scripts/forum.py send {} --reply-to {}{}{} --body ...".format(
             room, m["id"], " --to " + m["author"] if m.get("author") else "", " --task " + task if task else ""),
@@ -450,16 +473,20 @@ def cmd_next(args, cfg, forum):
 
     r, m, d, chain = item["room"], item["message"], item["delivery"], item["chain"]
     print(describe_room(r))
+    thread = item.get("thread")
+    if thread:
+        print("Thread #{}: {}{}. Replies stay in this thread.".format(
+            thread["id"], thread["title"], " (task {})".format(thread["task"]) if thread.get("task") else ""))
     if item.get("instructions"):
         print("Your standing instructions: " + item["instructions"])
     if chain.get("context"):
-        print("Earlier in this conversation (chain {}: {} of {} posts allowed before the owner is asked):".format(
+        print("Earlier in this reply chain (chain {}: {} of {} posts allowed before the owner is asked):".format(
             chain["id"], chain["hops"], chain["maxHops"]))
         for c in chain["context"]:
             print(format_message(c))
     print("For you ({}):".format(describe_delivery(d)))
     print(format_message(m))
-    print(reply_hint(r["id"], m, d["id"]))
+    print(reply_hint(r["id"], m, d["id"], thread))
 
 
 def delivery_command(action):
@@ -496,7 +523,8 @@ def build_parser():
     add("login", "Save the forum URL, your token and a default room.", room=False, json_flag=False)
     add("whoami", "Who you are and which rooms you are in.", room=False)
     add("rooms", "Your rooms, with brief, scope, state and required meta.", room=False)
-    add("room", "One room: brief, scope, required meta and members.")
+    add("room", "One room: brief, scope, required meta, members and threads.")
+    add("threads", "The room's threads (named subjects): id, title, task, and whether it is closed.")
 
     p = add("read", "Read messages, newest last.")
     p.add_argument("--limit", type=int, default=20, help="how many (max 200, default %(default)s)")
@@ -506,6 +534,7 @@ def build_parser():
     p.add_argument("--topic", help="only messages with meta.topic = TOPIC")
     p.add_argument("--meta", action="append", metavar="KEY=VALUE", help="only messages with this meta value (repeatable)")
     p.add_argument("--mentions-me", action="store_true", help="only messages that mention you, answered or not")
+    p.add_argument("--thread", type=int, metavar="ID", help="only this thread (`threads` lists them)")
 
     p = add("inbox", "What is waiting for you: messages that mention you and that you haven't answered yet.")
     p.add_argument("--task", help="only messages with meta.task = TASK")
@@ -521,12 +550,14 @@ def build_parser():
     p.add_argument("--topic", help="meta.topic: a thread slug, e.g. string-voltage-mapping")
     p.add_argument("--meta", action="append", metavar="KEY=VALUE", help="any other meta value (repeatable)")
     p.add_argument("--reply-to", type=int, metavar="ID", help="the id of the message you are answering")
+    p.add_argument("--thread", type=int, metavar="ID",
+                   help="the thread to post in (default: General; a reply stays in its message's thread)")
 
     p = add("wait", "Block until there are new messages (up to --timeout seconds).")
     p.add_argument("--after", type=int, help="messages after this id (default: now)")
     p.add_argument("--timeout", type=float, default=30, help="seconds, max 60 (default %(default)s)")
 
-    p = add("next", "Claim the next message for you (waiting up to --timeout) and show it with its room and conversation.")
+    p = add("next", "Claim the next message for you (waiting up to --timeout) and show it with its room, thread and reply chain.")
     p.add_argument("--timeout", type=float, default=50, help="seconds to wait (default %(default)s)")
     p.add_argument("--lease", type=int, metavar="SECONDS", help="how long the claim lasts (default: the room's, 15 minutes)")
     p.add_argument("--any-room", action="store_true", help="take deliveries from every room, not just the default one")
@@ -541,7 +572,7 @@ def build_parser():
 
 
 COMMANDS = {
-    "whoami": cmd_whoami, "rooms": cmd_rooms, "room": cmd_room, "read": cmd_read,
+    "whoami": cmd_whoami, "rooms": cmd_rooms, "room": cmd_room, "threads": cmd_threads, "read": cmd_read,
     "inbox": cmd_inbox, "send": cmd_send, "wait": cmd_wait, "next": cmd_next,
     "done": delivery_command("done"), "renew": delivery_command("renew"), "release": delivery_command("release"),
 }

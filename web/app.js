@@ -32,11 +32,11 @@ function route() {
   cleanup();
   cleanup = () => {};
   const hash = location.hash.replace(/^#/, '') || '/';
-  const room = /^\/room\/([^/]+)$/.exec(hash);
+  const room = /^\/room\/([^/]+)(?:\/thread\/(\d+))?$/.exec(hash);
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active',
     a.dataset.nav === (hash.startsWith('/participants') ? 'participants' : 'rooms')));
   const ctx = { me, view };
-  if (room) cleanup = roomView(ctx, decodeURIComponent(room[1])) ?? cleanup;
+  if (room) cleanup = roomView(ctx, decodeURIComponent(room[1]), room[2] ? Number(room[2]) : null) ?? cleanup;
   else if (hash === '/participants') cleanup = participantsView(ctx) ?? cleanup;
   else cleanup = roomsView(ctx) ?? cleanup;
 }
