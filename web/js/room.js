@@ -84,9 +84,17 @@ export function roomView({ view }, roomId, threadParam = null) {
 
   // ---- Threads ----------------------------------------------------------------
 
-  const thread = (id) => threads.find((t) => t.id === id);
-  const seenKey = (id) => `forum.seen.${roomId}.${id}`;
-  const unread = (t) => t.lastMessageId > Number(localStorage.getItem(seenKey(t.id)) ?? 0);
+  function thread(id) {
+    return threads.find((t) => t.id === id);
+  }
+
+  function seenKey(id) {
+    return `forum.seen.${roomId}.${id}`;
+  }
+
+  function unread(t) {
+    return t.lastMessageId > Number(localStorage.getItem(seenKey(t.id)) ?? 0);
+  }
 
   function markSeen(t) {
     if (t) localStorage.setItem(seenKey(t.id), String(t.lastMessageId));
