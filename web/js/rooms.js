@@ -24,7 +24,7 @@ export function roomsView({ view }) {
       attention.inbox.filter((i) => !attention.proposals.some((p) => p.id === i.message.id)).forEach((i) => count(i.delivery.room));
       clear(list, rooms.map((r) => h('a', { class: `card state-${r.state}`, href: `#/room/${encodeURIComponent(r.id)}` },
         h('div', { class: 'card-head' }, h('strong', {}, r.title),
-          h('span', {}, needs[r.id] ? h('span', { class: 'badge owner', title: 'Waiting for you: proposals, conversations at their limit, messages for you, failures' }, `${needs[r.id]} need you`) : null,
+          h('span', {}, needs[r.id] ? h('span', { class: 'badge owner', title: 'Waiting for you: proposals, reply chains at their limit, messages for you, failures' }, `${needs[r.id]} need you`) : null,
             ' ', h('span', { class: `badge ${r.state}` }, r.state))),
         h('div', { class: 'muted small' }, r.id, ' · ', `${r.lastMessageId ? 'active' : 'no messages yet'}`),
         r.brief ? h('p', { class: 'brief' }, r.brief) : null)));

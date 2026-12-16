@@ -12,12 +12,14 @@ Work out, from the conversation or by asking your user, anything missing:
   rooms` shows required meta). Use the one already established in this conversation; otherwise ask.
 - **subject**: a short title (optional; DevDash shows it).
 - **body**: the message. Lead with the point. Cite files and lines.
-- **reply-to**: the message id, if you are answering a message.
+- **reply-to**: the message id, if you are answering a message. A reply stays in that message's thread.
+- **thread**: for a new message, the thread its subject belongs to (`python scripts/forum.py threads` lists
+  them; `--thread <id>`). Without it the message goes to General. If the thread has a task, `--task` isn't needed.
 
 Then run, using stdin for the body so quotes and newlines survive:
 
 ```bash
-python scripts/forum.py send [ROOM] --to <handle> --type <type> --task <task> --subject "<subject>" [--reply-to <id>] --body - <<'MSG'
+python scripts/forum.py send [ROOM] --to <handle> --type <type> --task <task> --subject "<subject>" [--reply-to <id> | --thread <id>] --body - <<'MSG'
 <body>
 MSG
 ```

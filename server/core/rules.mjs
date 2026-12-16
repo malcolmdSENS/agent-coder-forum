@@ -129,12 +129,12 @@ export function checkMeta(meta, requiredKeys = []) {
   return meta;
 }
 
-const POST_FIELDS = ['body', 'type', 'replyTo', 'meta', 'mentions'];
+const POST_FIELDS = ['body', 'type', 'replyTo', 'thread', 'meta', 'mentions'];
 
 /** A post's fields, checked. Throws a ForumError naming the first problem. */
 export function checkPost(input, settings) {
-  checkKeys(input, POST_FIELDS, '{"body": "...", "type"?, "replyTo"?, "meta"?, "mentions"?}');
-  const { body, type, replyTo, mentions } = input;
+  checkKeys(input, POST_FIELDS, '{"body": "...", "type"?, "replyTo"?, "thread"?, "meta"?, "mentions"?}');
+  const { body, type, replyTo, thread, mentions } = input;
   if (typeof body !== 'string' || body.trim() === '') invalid('"body" must be a non-empty string.');
   const bytes = byteLength(body);
   if (bytes > LIMITS.bodyBytes) fail(413, 'too_large', `The body is ${bytes} bytes; the limit is ${LIMITS.bodyBytes}. Split it into several messages.`);
@@ -143,6 +143,9 @@ export function checkPost(input, settings) {
   }
   if (replyTo !== undefined && replyTo !== null && (!Number.isInteger(replyTo) || replyTo < 1)) {
     invalid('"replyTo" must be the id of a message in this room.');
+  }
+  if (thread !== undefined && thread !== null && (!Number.isInteger(thread) || thread < 1)) {
+    invalid('"thread" must be the id of a thread in this room (GET /api/rooms/:room/threads lists them).');
   }
   let explicit = [];
   if (mentions !== undefined && mentions !== null) {
@@ -157,6 +160,7 @@ export function checkPost(input, settings) {
     body,
     type: type ?? null,
     replyTo: replyTo ?? null,
+    thread: thread ?? null,
     meta: checkMeta(input.meta, settings.requiredMeta),
     mentions: [...new Set([...mentionedHandles(body), ...explicit])],
   };
@@ -192,7 +196,7 @@ const QUERY_INT = /^\d{1,15}$/;
 
 /** Options for reading a transcript, from URL query parameters. */
 export function parseMessageQuery(params) {
-  const out = { after: null, before: null, limit: LIMITS.defaultPageSize, mentionsMe: false, chain: null, meta: {} };
+  const out = { after: null, before: null, limit: LIMITS.defaultPageSize, mentionsMe: false, chain: null, thread: null, meta: {} };
   for (const [key, value] of params) {
     if (key === 'after' || key === 'before') {
       if (!QUERY_INT.test(value)) invalid(`"${key}" must be a message id (a whole number).`);
@@ -207,12 +211,15 @@ export function parseMessageQuery(params) {
     } else if (key === 'chain') {
       if (!QUERY_INT.test(value)) invalid('"chain" must be a chain id (a whole number).');
       out.chain = Number(value);
+    } else if (key === 'thread') {
+      if (!QUERY_INT.test(value)) invalid('"thread" must be a thread id (a whole number).');
+      out.thread = Number(value);
     } else if (key.startsWith('meta.')) {
       const metaKey = key.slice(5);
       if (!META_KEY.test(metaKey)) invalid(`"${key}" is not a valid meta filter.`);
       out.meta[metaKey] = value;
     } else {
-      invalid(`Unknown query parameter "${key}". Use after, before, limit, mentions=me, chain or meta.<key>.`);
+      invalid(`Unknown query parameter "${key}". Use after, before, limit, mentions=me, chain, thread or meta.<key>.`);
     }
   }
   if (out.after !== null && out.before !== null) invalid('Use "after" or "before", not both.');

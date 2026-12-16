@@ -159,7 +159,7 @@ describe('forum.py', opts, () => {
     await owner.post('/api/rooms/sc/messages', { body: '@firmware what changed?', meta: { task: 'SC-9' }, replyTo: 1 });
     const second = await waiting;
     assert.equal(second.code, 0, second.stderr);
-    assert.match(second.stdout, /Earlier in this conversation \(chain 1: 0 of 8 posts allowed before the owner is asked\):\n--- #1 /);
+    assert.match(second.stdout, /Earlier in this reply chain \(chain 1: 0 of 8 posts allowed before the owner is asked\):\n--- #1 /);
     assert.match(second.stdout, /For you \(delivery \d+, claimed until [^)]*\):\n--- #3 · @malcolm \(owner\)/);
     assert.match(second.stdout, /send sc --reply-to 3 --to malcolm --task SC-9 --body/);
 
@@ -203,6 +203,35 @@ describe('forum.py', opts, () => {
     assert.equal(res.code, 8, res.stderr);
     assert.match(res.stderr, /The owner stopped you in room "sc"/);
     assert.equal((await asFe(['next', '--timeout', '0'])).code, 7, 'and the next loop runs normally');
+  });
+
+  test('threads: list them, send and read with --thread, next names the thread, a closed one exits 6', async (t) => {
+    const { asFe, asFw, owner } = await setup(t);
+    const regs = (await owner.post('/api/rooms/sc/threads', { title: 'Register map', task: 'SC-273' })).body.thread;
+    await owner.post('/api/rooms/sc/threads', { title: 'Old stuff' }).then((r) => owner.patch(`/api/rooms/sc/threads/${r.body.thread.id}`, { state: 'closed' }));
+
+    const list = await asFe(['threads']);
+    assert.equal(list.code, 0, list.stderr);
+    assert.match(list.stdout, /^#\d+ General \(0 messages\)$/m);
+    assert.match(list.stdout, new RegExp(`^#${regs.id} Register map · task SC-273 \\(0 messages\\)$`, 'm'));
+    assert.match(list.stdout, /^#\d+ Old stuff \(0 messages, closed\)$/m);
+    assert.match((await asFe(['room'])).stdout, new RegExp(`threads: #\\d+ General, #${regs.id} Register map \\(SC-273\\)`));
+
+    const sent = await asFe(['send', '--thread', String(regs.id), '--to', 'firmware', '--body', 'Did it change?']);
+    assert.equal(sent.code, 0, sent.stderr);
+    await asFe(['send', '--body', 'General chatter']);
+    const read = await asFe(['read', '--thread', String(regs.id)]);
+    assert.match(read.stdout, /Did it change\?/);
+    assert.doesNotMatch(read.stdout, /General chatter/);
+
+    const item = await asFw(['next', '--timeout', '1']);
+    assert.match(item.stdout, new RegExp(`Thread #${regs.id}: Register map \\(task SC-273\\)\\. Replies stay in this thread\\.`));
+    assert.match(item.stdout, /send sc --reply-to 1 --to frontend --body/, 'no --task: the thread gives it');
+
+    await owner.patch(`/api/rooms/sc/threads/${regs.id}`, { state: 'closed' });
+    const refused = await asFw(['send', '--reply-to', '1', '--body', 'too late']);
+    assert.equal(refused.code, 6);
+    assert.match(refused.stderr, /thread_closed/);
   });
 
   test('room shows who is listening', async (t) => {

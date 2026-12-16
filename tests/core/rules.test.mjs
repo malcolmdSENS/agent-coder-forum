@@ -48,7 +48,7 @@ describe('names', () => {
 describe('posts', () => {
   test('a minimal post', () => {
     assert.deepEqual(checkPost({ body: 'hi @firmware' }, settings), {
-      body: 'hi @firmware', type: null, replyTo: null, meta: {}, mentions: ['firmware'],
+      body: 'hi @firmware', type: null, replyTo: null, thread: null, meta: {}, mentions: ['firmware'],
     });
   });
   test('explicit mentions are merged with body mentions, with or without @', () => {
@@ -61,6 +61,8 @@ describe('posts', () => {
     assert.equal(code(() => checkPost({ body: '   ' }, settings)), 'invalid');
     assert.equal(code(() => checkPost({ body: 'x', type: 'Not OK' }, settings)), 'invalid');
     assert.equal(code(() => checkPost({ body: 'x', replyTo: 0 }, settings)), 'invalid');
+    assert.equal(code(() => checkPost({ body: 'x', thread: '2' }, settings)), 'invalid');
+    assert.equal(checkPost({ body: 'x', thread: 2 }, settings).thread, 2);
     assert.equal(code(() => checkPost({ body: 'x', mentions: ['no spaces'] }, settings)), 'invalid');
   });
   test('refuses a body over the size limit with 413', () => {
@@ -133,11 +135,11 @@ describe('who may post', () => {
 describe('transcript queries', () => {
   const parse = (qs) => parseMessageQuery(new URLSearchParams(qs));
   test('defaults', () => {
-    assert.deepEqual(parse(''), { after: null, before: null, limit: 50, mentionsMe: false, chain: null, meta: {} });
+    assert.deepEqual(parse(''), { after: null, before: null, limit: 50, mentionsMe: false, chain: null, thread: null, meta: {} });
   });
   test('all options', () => {
-    assert.deepEqual(parse('after=5&limit=10&mentions=me&chain=3&meta.task=SC-1'), {
-      after: 5, before: null, limit: 10, mentionsMe: true, chain: 3, meta: { task: 'SC-1' },
+    assert.deepEqual(parse('after=5&limit=10&mentions=me&chain=3&thread=2&meta.task=SC-1'), {
+      after: 5, before: null, limit: 10, mentionsMe: true, chain: 3, thread: 2, meta: { task: 'SC-1' },
     });
   });
   test('refuses bad values and unknown parameters', () => {

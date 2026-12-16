@@ -98,4 +98,25 @@ export const MIGRATIONS = [
   CREATE INDEX deliveries_message ON deliveries (message_id);
   CREATE INDEX deliveries_claims ON deliveries (lease_until) WHERE state = 'claimed';
   `,
+
+  // 3. Threads: named subjects inside a room (ADR-011). Each room gets a General thread, which holds every existing
+  // message. thread_id is set on every message from here on (the service enforces it; SQLite can't add NOT NULL).
+  `
+  CREATE TABLE threads (
+    id         INTEGER PRIMARY KEY,
+    room_id    TEXT NOT NULL REFERENCES rooms (id),
+    title      TEXT NOT NULL,
+    task       TEXT,
+    state      TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed')),
+    general    INTEGER NOT NULL DEFAULT 0 CHECK (general IN (0, 1)),
+    created_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX threads_general ON threads (room_id) WHERE general = 1;
+  CREATE INDEX threads_room ON threads (room_id, id);
+
+  ALTER TABLE messages ADD COLUMN thread_id INTEGER REFERENCES threads (id);
+  INSERT INTO threads (room_id, title, general, created_at) SELECT id, 'General', 1, created_at FROM rooms ORDER BY created_at, id;
+  UPDATE messages SET thread_id = (SELECT t.id FROM threads t WHERE t.room_id = messages.room_id AND t.general = 1);
+  CREATE INDEX messages_thread ON messages (thread_id, id);
+  `,
 ];

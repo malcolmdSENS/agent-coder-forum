@@ -8,6 +8,9 @@ export function createStore(db) {
     return stmt;
   };
   const LIVE = 'deleted_at IS NULL';
+  // A thread with its message count and last message id.
+  const THREAD = `SELECT t.*, (SELECT count(*) FROM messages WHERE thread_id = t.id) AS message_count,
+    (SELECT coalesce(max(id), 0) FROM messages WHERE thread_id = t.id) AS last_message_id FROM threads t`;
 
   return {
     transaction(fn) {
@@ -75,9 +78,9 @@ export function createStore(db) {
     // Messages
     insertMessage: (m) =>
       Number(
-        sql(`INSERT INTO messages (room_id, chain_id, author_id, authority, body, type, mentions, reply_to, meta, decision, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-          m.roomId, m.chainId, m.authorId, m.authority, m.body, m.type, m.mentions, m.replyTo, m.meta, m.decision ?? null, m.createdAt,
+        sql(`INSERT INTO messages (room_id, thread_id, chain_id, author_id, authority, body, type, mentions, reply_to, meta, decision, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          m.roomId, m.threadId, m.chainId, m.authorId, m.authority, m.body, m.type, m.mentions, m.replyTo, m.meta, m.decision ?? null, m.createdAt,
         ).lastInsertRowid,
       ),
     setDecision: (id, decision) => sql('UPDATE messages SET decision = ? WHERE id = ?').run(decision, id),
@@ -88,10 +91,11 @@ export function createStore(db) {
     message: (id) => sql('SELECT * FROM messages WHERE id = ?').get(id),
     lastMessageId: (roomId) => sql('SELECT coalesce(max(id), 0) AS id FROM messages WHERE room_id = ?').get(roomId).id,
     /** A page of a room's messages, oldest first. Forward from `after`, else the newest before `before` (or overall). */
-    messages(roomId, { after = null, before = null, limit, mentionsOf = null, chainId = null, meta = {} }) {
+    messages(roomId, { after = null, before = null, limit, mentionsOf = null, chainId = null, threadId = null, meta = {} }) {
       const where = ['room_id = ?'];
       const params = [roomId];
       if (chainId !== null) where.push('chain_id = ?'), params.push(chainId);
+      if (threadId !== null) where.push('thread_id = ?'), params.push(threadId);
       if (after !== null) where.push('id > ?'), params.push(after);
       if (before !== null) where.push('id < ?'), params.push(before);
       if (mentionsOf !== null) {
@@ -110,6 +114,21 @@ export function createStore(db) {
       const page = rows.slice(0, limit);
       return { rows: forward ? page : page.reverse(), hasMore };
     },
+
+    // Threads
+    thread: (id) => sql(`${THREAD} WHERE t.id = ?`).get(id),
+    threads: (roomId) => sql(`${THREAD} WHERE t.room_id = ? ORDER BY t.general DESC, t.id`).all(roomId),
+    generalThread: (roomId) => sql(`${THREAD} WHERE t.room_id = ? AND t.general = 1`).get(roomId),
+    insertThread: (t) =>
+      Number(sql('INSERT INTO threads (room_id, title, task, general, created_at) VALUES (?, ?, ?, ?, ?)').run(
+        t.roomId, t.title, t.task, t.general ? 1 : 0, t.createdAt,
+      ).lastInsertRowid),
+    updateThread: (id, t) => sql('UPDATE threads SET title = ?, task = ?, state = ? WHERE id = ?').run(t.title, t.task, t.state, id),
+    /** Cancels the open deliveries of a thread's messages; returns who held them. */
+    cancelThread: (threadId, now) =>
+      sql(`UPDATE deliveries SET state = 'cancelled', lease_until = NULL, updated_at = ?
+           WHERE state IN ('pending', 'held', 'claimed') AND message_id IN (SELECT id FROM messages WHERE thread_id = ?)
+           RETURNING participant_id, room_id`).all(now, threadId),
 
     // Chains
     chain: (id) => sql('SELECT * FROM chains WHERE id = ?').get(id),

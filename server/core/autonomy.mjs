@@ -11,7 +11,7 @@ export const AUTONOMY = Object.freeze({
   chainContext: 6, // messages of the chain shown with a next item
 });
 
-const CHAIN_STOPPED = 'The owner stopped this conversation (chain), so replies to it are refused. Start a new message if you need to.';
+const CHAIN_STOPPED = 'The owner stopped this reply chain, so replies to it are refused. Start a new message if you need to.';
 
 /**
  * A chain after a post with the given authority: the new hop count and state, whether the post's deliveries are

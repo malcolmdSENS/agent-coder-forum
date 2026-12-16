@@ -20,7 +20,7 @@ test('migration 2 puts existing messages in chains by following their replies', 
   `);
   v1.close();
 
-  const db = openDatabase(file);
+  const db = openDatabase(file, { migrations: MIGRATIONS.slice(0, 2) });
   t.after(() => db.close());
   assert.equal(schemaVersion(db), 2);
   assert.deepEqual(db.prepare('SELECT id, chain_id FROM messages ORDER BY id').all().map((r) => [r.id, r.chain_id]), [
@@ -34,4 +34,33 @@ test('migration 2 puts existing messages in chains by following their replies', 
     ],
   );
   assert.equal(db.prepare('SELECT count(*) AS n FROM deliveries').get().n, 0, 'old mentions are history');
+});
+
+test('migration 3 gives every room a General thread and puts every existing message in it', (t) => {
+  const file = path.join(tempDir(t), 'forum.db');
+  const v2 = openDatabase(file, { migrations: MIGRATIONS.slice(0, 2) });
+  v2.exec(`
+    INSERT INTO participants (id, handle, name, kind, role, created_at) VALUES (1, 'malcolm', 'M', 'human', 'owner', 0);
+    INSERT INTO rooms (id, title, settings, created_at) VALUES ('sc', 'SC', '{}', 5), ('dd', 'DD', '{}', 6), ('empty', 'E', '{}', 7);
+    INSERT INTO chains (id, room_id, hops, max_hops, created_at) VALUES (1, 'sc', 0, 8, 10), (3, 'dd', 0, 8, 12);
+    INSERT INTO messages (id, room_id, chain_id, author_id, authority, body, reply_to, created_at) VALUES
+      (1, 'sc', 1, 1, 'owner', 'a', NULL, 10),
+      (2, 'sc', 1, 1, 'owner', 'b', 1, 11),
+      (3, 'dd', 3, 1, 'owner', 'c', NULL, 12);
+  `);
+  v2.close();
+
+  const db = openDatabase(file);
+  t.after(() => db.close());
+  assert.equal(schemaVersion(db), 3);
+  const threads = db.prepare('SELECT id, room_id, title, task, state, general, created_at FROM threads ORDER BY id').all().map((r) => ({ ...r }));
+  assert.deepEqual(threads.map((r) => [r.room_id, r.title, r.task, r.state, r.general, r.created_at]), [
+    ['sc', 'General', null, 'open', 1, 5], ['dd', 'General', null, 'open', 1, 6], ['empty', 'General', null, 'open', 1, 7],
+  ]);
+  const general = Object.fromEntries(threads.map((r) => [r.room_id, r.id]));
+  assert.deepEqual(db.prepare('SELECT id, thread_id FROM messages ORDER BY id').all().map((r) => [r.id, r.thread_id]), [
+    [1, general.sc], [2, general.sc], [3, general.dd],
+  ]);
+  assert.throws(() => db.exec(`INSERT INTO threads (room_id, title, general, created_at) VALUES ('sc', 'Another', 1, 0)`),
+    /UNIQUE/, 'one General thread per room');
 });

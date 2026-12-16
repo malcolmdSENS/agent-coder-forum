@@ -7,7 +7,7 @@ import {
 } from '../core/autonomy.mjs';
 import { fail } from '../core/errors.mjs';
 import {
-  DEFAULT_SETTINGS, LIMITS, authorityOf, checkHandle, checkKeys, checkPost, checkRoomId, checkText,
+  DEFAULT_SETTINGS, LIMITS, authorityOf, checkHandle, checkKeys, checkMeta, checkPost, checkRoomId, checkText,
   createRateLimiter, mergeSettings, parseMessageQuery, postRefusal,
 } from '../core/rules.mjs';
 import { createStore } from '../store/forum-store.mjs';
@@ -48,12 +48,18 @@ export function createForum({ db, clock }) {
       type: m.type,
       mentions: JSON.parse(m.mentions).map((id) => store.participantById(id)?.handle).filter(Boolean),
       replyTo: m.reply_to,
+      thread: m.thread_id,
       chain: m.chain_id,
       meta: JSON.parse(m.meta),
       decision: m.decision,
       createdAt: iso(m.created_at),
     };
   }
+
+  const threadView = (t) => ({
+    id: t.id, room: t.room_id, title: t.title, task: t.task, state: t.state, general: t.general === 1,
+    messages: t.message_count, lastMessageId: t.last_message_id, createdAt: iso(t.created_at),
+  });
 
   const chainView = (c) => ({ id: c.id, room: c.room_id, hops: c.hops, maxHops: c.max_hops, state: c.state });
   const toChain = (c) => ({ hops: c.hops, maxHops: c.max_hops, state: c.state });
@@ -106,6 +112,40 @@ export function createForum({ db, clock }) {
   const emit = (roomId, event) => events.emit(`room:${roomId}`, event);
   const emitMembers = (roomId) => emit(roomId, { type: 'members', members: store.members(roomId).map((m) => memberView(m, roomId)) });
   const emitAttention = (roomId) => emit(roomId, { type: 'attention' });
+  const emitThreads = (roomId) => emit(roomId, { type: 'threads', threads: store.threads(roomId).map(threadView) });
+
+  /** A thread's task, from a request: a short string, or null for none ("" clears it too). */
+  function checkTask(value) {
+    if (value === undefined || value === null) return null;
+    if (typeof value !== 'string') fail(400, 'invalid', '"task" must be a string such as "SC-273", or null for none.');
+    const task = value.trim();
+    if (task.length > LIMITS.metaValueChars) fail(400, 'invalid', `"task" is ${task.length} characters; the limit is ${LIMITS.metaValueChars}.`);
+    return task || null;
+  }
+
+  function roomThread(roomId, threadId) {
+    const t = store.thread(threadId);
+    if (!t || t.room_id !== roomId) fail(404, 'not_found', `There is no thread ${threadId} in room "${roomId}".`);
+    return t;
+  }
+
+  /** The thread a post goes in: its parent's (a reply never changes thread), the one it names, or General. */
+  function threadFor(roomId, parent, named) {
+    if (parent) {
+      if (named !== null && named !== parent.thread_id) {
+        fail(400, 'invalid', `#${parent.id} is in thread ${parent.thread_id}: a reply stays in the thread of the message it answers. Leave out "thread".`);
+      }
+      return store.thread(parent.thread_id);
+    }
+    if (named === null) return store.generalThread(roomId);
+    const t = store.thread(named);
+    if (!t || t.room_id !== roomId) {
+      fail(400, 'invalid', `"thread" ${named} is not a thread in room "${roomId}". GET /api/rooms/${roomId}/threads lists them.`);
+    }
+    return t;
+  }
+
+  const inOpenThread = (m) => store.thread(m.thread_id)?.state !== 'closed';
   /** Wakes the participants' open `next` calls so they look again. */
   const wake = (ids) => {
     for (const id of new Set(ids)) events.emit(`participant:${id}`);
@@ -158,7 +198,7 @@ export function createForum({ db, clock }) {
   /** Posts a system notice in a chain. System notices count no hops and notify nobody. */
   function postSystem(roomId, chainId, replyTo, body) {
     const id = store.insertMessage({
-      roomId, chainId, authorId: null, authority: 'system', body, type: 'notice', mentions: '[]', replyTo, meta: '{}', createdAt: clock.now(),
+      roomId, threadId: store.message(replyTo).thread_id, chainId, authorId: null, authority: 'system', body, type: 'notice', mentions: '[]', replyTo, meta: '{}', createdAt: clock.now(),
     });
     emit(roomId, { type: 'message', message: messageView(store.message(id)) });
   }
@@ -192,6 +232,7 @@ export function createForum({ db, clock }) {
       delivery: deliveryView(d),
       message: messageView(m),
       room: roomInfo(store.room(d.room_id)),
+      thread: threadView(store.thread(m.thread_id)),
       instructions: p.instructions,
       chain: { ...chainView(chain), context: store.chainBefore(m.chain_id, m.id, AUTONOMY.chainContext).map(messageView) },
     };
@@ -334,6 +375,7 @@ export function createForum({ db, clock }) {
       if (store.room(id)) fail(409, 'conflict', `A room "${id}" already exists.`);
       store.transaction(() => {
         store.insertRoom({ id, title, brief, scope, settings: JSON.stringify(settings), createdAt: clock.now() });
+        store.insertThread({ roomId: id, title: 'General', task: null, general: true, createdAt: clock.now() });
         store.setMembership(id, actor.id, 'active');
       });
       return api.getRoom(actor, id);
@@ -341,7 +383,46 @@ export function createForum({ db, clock }) {
 
     getRoom(actor, roomId) {
       const { room } = access(actor, roomId);
-      return { ...room, members: store.members(roomId).map((m) => memberView(m, roomId)) };
+      return { ...room, members: store.members(roomId).map((m) => memberView(m, roomId)), threads: store.threads(roomId).map(threadView) };
+    },
+
+    // Threads (section 4.6) ------------------------------------------------------
+
+    listThreads(actor, roomId) {
+      access(actor, roomId);
+      return { threads: store.threads(roomId).map(threadView) };
+    },
+
+    createThread(actor, roomId, input) {
+      requireOwner(actor);
+      access(actor, roomId);
+      checkKeys(input, ['title', 'task'], '{"title": "...", "task"?: "SC-273"}');
+      const title = checkText(input.title, 'title', LIMITS.titleChars, { required: true }).trim();
+      const id = store.insertThread({ roomId, title, task: checkTask(input.task), general: false, createdAt: clock.now() });
+      emitThreads(roomId);
+      return { thread: threadView(store.thread(id)) };
+    },
+
+    /** Rename, set or clear the task, close or reopen. Closing cancels the open deliveries of the thread's messages. */
+    updateThread(actor, roomId, threadId, input) {
+      requireOwner(actor);
+      access(actor, roomId);
+      checkKeys(input, ['title', 'task', 'state'], '{"title"?, "task"?: "SC-273"|null, "state"?: "open"|"closed"}');
+      const t = roomThread(roomId, threadId);
+      const title = input.title === undefined ? t.title : checkText(input.title, 'title', LIMITS.titleChars, { required: true }).trim();
+      const task = input.task === undefined ? t.task : checkTask(input.task);
+      const state = input.state ?? t.state;
+      if (state !== 'open' && state !== 'closed') fail(400, 'invalid', '"state" must be "open" or "closed".');
+      if (state === 'closed' && t.general) fail(400, 'invalid', "The General thread can't be closed: posts that name no thread go there.");
+      const cancelled = store.transaction(() => {
+        store.updateThread(t.id, { title, task, state });
+        return state === 'closed' && t.state !== 'closed' ? store.cancelThread(t.id, clock.now()) : [];
+      });
+      wake(cancelled.map((r) => r.participant_id));
+      if (cancelled.length) emitMembers(roomId);
+      if (state !== t.state) emitAttention(roomId);
+      emitThreads(roomId);
+      return { thread: threadView(store.thread(t.id)), cancelled: cancelled.length };
     },
 
     updateRoom(actor, roomId, input) {
@@ -426,7 +507,8 @@ export function createForum({ db, clock }) {
       access(actor, roomId);
       const q = parseMessageQuery(params);
       const { rows, hasMore } = store.messages(roomId, {
-        after: q.after, before: q.before, limit: q.limit, mentionsOf: q.mentionsMe ? actor.id : null, chainId: q.chain, meta: q.meta,
+        after: q.after, before: q.before, limit: q.limit, mentionsOf: q.mentionsMe ? actor.id : null, chainId: q.chain, threadId: q.thread,
+        meta: q.meta,
       });
       return { messages: rows.map(messageView), hasMore };
     },
@@ -436,25 +518,33 @@ export function createForum({ db, clock }) {
       const { room, membership } = access(actor, roomId);
       const refusal = postRefusal(room, actor, membership);
       if (refusal) throw refusal;
-      const post = checkPost(input, room.settings);
+      const post = checkPost(input, { ...room.settings, requiredMeta: [] }); // required meta: once the thread's task is known
       const authority = authorityOf(actor);
       const now = clock.now();
       const notes = [];
 
       // A reply joins the chain of the message it answers. An agent that holds a claim here and forgets replyTo
-      // is taken to be answering the message it claimed most recently: the one next last showed it (section 4.2).
+      // is taken to be answering the message it claimed most recently: the one next last showed it (section 4.2),
+      // unless the post names another thread.
       let replyTo = post.replyTo;
       if (replyTo !== null && store.message(replyTo)?.room_id !== roomId) {
         fail(400, 'invalid', `"replyTo" ${replyTo} is not a message in room "${roomId}".`);
       }
       if (replyTo === null && actor.role !== 'owner') {
         const claim = store.latestClaim(actor.id, roomId);
-        if (claim) {
+        if (claim && (post.thread === null || store.message(claim.message_id).thread_id === post.thread)) {
           replyTo = claim.message_id;
           notes.push(`No replyTo was given, so this was posted as a reply to #${replyTo}, the message you claimed most recently.`);
         }
       }
       const parent = replyTo === null ? null : store.message(replyTo);
+      const thread = threadFor(roomId, parent, post.thread);
+      if (thread.state === 'closed') {
+        fail(409, 'thread_closed', `Thread "${thread.title}" is closed, so nobody can post in it. The owner can reopen it.`);
+      }
+      // A thread's task is the default meta.task of what is posted in it (ADR-011).
+      post.meta = checkMeta(thread.task && post.meta.task === undefined ? { task: thread.task, ...post.meta } : post.meta,
+        room.settings.requiredMeta);
       const chainRow = parent?.chain_id ? store.chain(parent.chain_id) : null;
       const chain = chainAfterPost(
         chainRow ? toChain(chainRow) : { hops: 0, maxHops: room.settings.maxChainHops, state: 'open' }, authority,
@@ -493,7 +583,7 @@ export function createForum({ db, clock }) {
         const chainId = chainRow ? chainRow.id : store.insertChain({ roomId, maxHops: room.settings.maxChainHops, createdAt: now });
         store.updateChain(chainId, chain);
         const id = store.insertMessage({
-          roomId, chainId, authorId: actor.id, authority, body: post.body, type: post.type, mentions: JSON.stringify(mentionIds),
+          roomId, threadId: thread.id, chainId, authorId: actor.id, authority, body: post.body, type: post.type, mentions: JSON.stringify(mentionIds),
           replyTo, meta: JSON.stringify(post.meta), decision: post.type === 'proposal' && authority === 'member' ? 'pending' : null,
           createdAt: now,
         });
@@ -513,7 +603,7 @@ export function createForum({ db, clock }) {
 
       const held = delivered.filter((d) => d.state === 'held').map((d) => `@${d.m.handle}`);
       if (held.length) {
-        notes.push(`This conversation has reached its limit of ${chain.maxHops} posts without the owner, so ${held.join(', ')} ` +
+        notes.push(`This reply chain has reached its limit of ${chain.maxHops} posts without the owner, so ${held.join(', ')} ` +
           'will get this when the owner extends it. Wait for the owner; don\'t repost.');
       }
       for (const { m, state } of delivered) {
@@ -665,11 +755,11 @@ export function createForum({ db, clock }) {
       const inRoom = (roomId) => room === null || roomId === room;
       return {
         inbox: store.openDeliveries(actor.id, room).map(openItem),
-        chains: store.waitingChains().filter((c) => inRoom(c.room_id)).map((c) => ({
+        chains: store.waitingChains().filter((c) => inRoom(c.room_id) && inOpenThread(store.lastInChain(c.id))).map((c) => ({
           ...chainView(c), held: store.heldCount(c.id), last: messageView(store.lastInChain(c.id)),
         })),
-        proposals: store.pendingProposals().filter((m) => inRoom(m.room_id)).map(messageView),
-        failed: store.failedDeliveries().filter((d) => inRoom(d.room_id)).map(openItem),
+        proposals: store.pendingProposals().filter((m) => inRoom(m.room_id) && inOpenThread(m)).map(messageView),
+        failed: store.failedDeliveries().filter((d) => inRoom(d.room_id) && inOpenThread(store.message(d.message_id))).map(openItem),
       };
     },
 
@@ -685,7 +775,7 @@ export function createForum({ db, clock }) {
         store.updateChain(c.id, next);
         return store.releaseHeld(c.id, clock.now()).map((r) => r.participant_id);
       });
-      postSystem(roomId, c.id, store.lastInChain(c.id).id, `The owner allowed ${more} more posts in this conversation.`);
+      postSystem(roomId, c.id, store.lastInChain(c.id).id, `The owner allowed ${more} more posts in this reply chain.`);
       wake(released);
       emitAttention(roomId);
       return { chain: chainView(store.chain(c.id)), released: released.length };
@@ -700,7 +790,7 @@ export function createForum({ db, clock }) {
         store.updateChain(c.id, { ...toChain(c), state: 'stopped' });
         return store.cancelChain(c.id, clock.now()).length;
       });
-      postSystem(roomId, c.id, store.lastInChain(c.id).id, 'The owner stopped this conversation. Replies to it are refused.');
+      postSystem(roomId, c.id, store.lastInChain(c.id).id, 'The owner stopped this reply chain. Replies to it are refused.');
       emitMembers(roomId);
       emitAttention(roomId);
       return { chain: chainView(store.chain(c.id)), cancelled };

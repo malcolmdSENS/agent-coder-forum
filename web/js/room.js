@@ -2,7 +2,7 @@
 import { del, get, patch, post } from './api.js';
 import { bodyNodes, clear, h, time, toast } from './dom.js';
 
-export function roomView({ view }, roomId) {
+export function roomView({ view }, roomId, threadParam = null) {
   const base = `/api/rooms/${encodeURIComponent(roomId)}`;
   let room = null;
   let members = [];
@@ -10,6 +10,9 @@ export function roomView({ view }, roomId) {
   let replyTo = null;
   let attention = { inbox: [], chains: [], proposals: [], failed: [] };
   let attentionTimer = null;
+  let threads = [];
+  let current = null; // the thread on screen
+  let switching = 0; // bumps on each thread switch, so a slow load can't draw over a newer one
   const seen = new Set();
   const decisionChips = new Map(); // proposal id -> its decision chip, to update in place
   const authors = new Map(); // message id -> author handle, to show who a reply answers
@@ -19,10 +22,14 @@ export function roomView({ view }, roomId) {
   const title = h('h1', {});
   const stateBadge = h('span', { class: 'badge' });
   const composer = buildComposer();
+  const threadBar = h('nav', { class: 'thread-bar', 'aria-label': 'Threads' });
+  const threadHead = h('div', { class: 'thread-head' });
 
   clear(view, h('section', { class: 'room' },
     h('div', { class: 'room-main' },
       h('div', { class: 'room-head' }, h('a', { href: '#/', class: 'muted small' }, '← Rooms'), h('div', { class: 'title-row' }, title, stateBadge)),
+      threadBar,
+      threadHead,
       transcript,
       composer.el),
     panel));
@@ -47,16 +54,13 @@ export function roomView({ view }, roomId) {
 
   async function load() {
     try {
-      const [r, page] = await Promise.all([get(base), get(`${base}/messages?limit=200`)]);
+      const r = await get(base);
       setRoom(r);
       setMembers(r.members);
+      threads = r.threads;
       loadAttention();
-      clear(transcript);
-      if (page.hasMore) transcript.append(h('p', { class: 'muted small center' }, 'Older messages are not shown.'));
-      if (!page.messages.length) transcript.append(h('p', { class: 'muted center empty' }, 'No messages yet.'));
-      page.messages.forEach((m) => addMessage(m, false));
-      scrollToEnd(true);
-      connect(page.messages.at(-1)?.id ?? r.lastMessageId);
+      connect(r.lastMessageId);
+      await selectThread(threads.some((t) => t.id === threadParam) ? threadParam : threads.find((t) => t.general).id);
     } catch (err) {
       clear(view, h('section', { class: 'notice' }, h('h1', {}, 'Cannot open this room'), h('p', {}, err.message), h('a', { href: '#/' }, 'Back to rooms')));
     }
@@ -64,7 +68,8 @@ export function roomView({ view }, roomId) {
 
   function connect(after) {
     source = new EventSource(`${base}/stream?after=${after}`);
-    source.addEventListener('message', (e) => addMessage(JSON.parse(e.data), true));
+    source.addEventListener('message', (e) => onMessage(JSON.parse(e.data)));
+    source.addEventListener('threads', (e) => setThreads(JSON.parse(e.data)));
     source.addEventListener('room', (e) => setRoom({ ...room, ...JSON.parse(e.data) }));
     source.addEventListener('members', (e) => setMembers(JSON.parse(e.data)));
     source.addEventListener('attention', () => {
@@ -75,6 +80,142 @@ export function roomView({ view }, roomId) {
       toast(JSON.parse(e.data).reason, 'error');
       source.close();
     });
+  }
+
+  // ---- Threads ----------------------------------------------------------------
+
+  function thread(id) {
+    return threads.find((t) => t.id === id);
+  }
+
+  function seenKey(id) {
+    return `forum.seen.${roomId}.${id}`;
+  }
+
+  function unread(t) {
+    return t.lastMessageId > Number(localStorage.getItem(seenKey(t.id)) ?? 0);
+  }
+
+  function markSeen(t) {
+    if (t) localStorage.setItem(seenKey(t.id), String(t.lastMessageId));
+  }
+
+  /** Shows thread `id`: its transcript, its head, and the composer posting into it. */
+  async function selectThread(id, flashId = null) {
+    const mine = ++switching;
+    current = id;
+    history.replaceState(null, '', `#/room/${encodeURIComponent(roomId)}/thread/${id}`);
+    setReply(null);
+    renderThreads();
+    seen.clear();
+    clear(transcript, h('p', { class: 'muted center' }, 'Loading…'));
+    try {
+      const page = await get(`${base}/messages?thread=${id}&limit=200`);
+      if (mine !== switching) return;
+      clear(transcript);
+      if (page.hasMore) transcript.append(h('p', { class: 'muted small center' }, 'Older messages are not shown.'));
+      if (!page.messages.length) transcript.append(h('p', { class: 'muted center empty' }, 'No messages in this thread yet.'));
+      page.messages.forEach((m) => addMessage(m, false));
+      markSeen(thread(id));
+      renderThreads();
+      scrollToEnd(true);
+      if (flashId) flash(flashId);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  function onMessage(m) {
+    const t = thread(m.thread);
+    if (t && m.id > t.lastMessageId) {
+      t.messages += 1;
+      t.lastMessageId = m.id;
+    }
+    if (m.thread === current) {
+      addMessage(m, true);
+      markSeen(t);
+    }
+    renderThreads();
+  }
+
+  function setThreads(list) {
+    threads = list;
+    if (!thread(current)) return selectThread(threads.find((t) => t.general).id);
+    renderThreads();
+  }
+
+  function renderThreads() {
+    const open = threads.filter((t) => t.state === 'open');
+    const closed = threads.filter((t) => t.state === 'closed');
+    const tab = (t) => h('button', {
+      type: 'button', class: `thread-tab${t.id === current ? ' active' : ''}${t.state === 'closed' ? ' closed' : ''}`,
+      title: `${t.title}${t.task ? ` · task ${t.task}` : ''} · ${t.messages} message${t.messages === 1 ? '' : 's'}`,
+      onclick: () => t.id !== current && selectThread(t.id),
+    }, unread(t) && t.id !== current ? h('span', { class: 'unread-dot', title: 'New messages' }) : null, t.title,
+    t.task ? h('span', { class: 'chip meta' }, t.task) : null);
+    const closedPicker = closed.length ? h('select', {
+      class: 'small', title: 'Closed threads',
+      onchange: (e) => e.target.value && selectThread(Number(e.target.value)),
+    }, h('option', { value: '' }, `Closed (${closed.length})…`), closed.map((t) => h('option', { value: t.id, selected: t.id === current }, t.title))) : null;
+    clear(threadBar, open.map(tab), closed.some((t) => t.id === current) ? tab(thread(current)) : null, closedPicker,
+      h('button', { type: 'button', class: 'small', onclick: newThread }, '+ New thread'));
+
+    const t = thread(current);
+    if (!t) return clear(threadHead);
+    clear(threadHead,
+      h('strong', {}, t.title), t.task ? h('span', { class: 'chip meta', title: 'Messages here get this meta.task' }, `task: ${t.task}`) : null,
+      t.state === 'closed' ? h('span', { class: 'badge archived' }, 'closed') : null,
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'link small', onclick: () => editThread(t, 'title') }, 'Rename'),
+      h('button', { class: 'link small', onclick: () => editThread(t, 'task') }, t.task ? 'Change task' : 'Set task'),
+      t.general ? null : t.state === 'open'
+        ? h('button', { class: 'link small danger', onclick: () => confirm(`Close "${t.title}"? Nobody can post in it, and what is queued in it is cancelled. You can reopen it.`) && patchThread(t, { state: 'closed' }, 'Thread closed') }, 'Close')
+        : h('button', { class: 'link small', onclick: () => patchThread(t, { state: 'open' }, 'Thread reopened') }, 'Reopen'));
+    setComposerState();
+  }
+
+  async function newThread() {
+    const name = prompt('New thread: what is it about?');
+    if (!name?.trim()) return;
+    const task = prompt('Task for this thread (optional, e.g. SC-273). Messages in it get it as meta.task.') ?? '';
+    try {
+      const { thread: t } = await post(`${base}/threads`, { title: name.trim(), task: task.trim() || undefined });
+      if (!thread(t.id)) threads.push(t);
+      selectThread(t.id);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  function editThread(t, field) {
+    const value = prompt(field === 'title' ? 'Thread title' : 'Task (empty for none)', (field === 'title' ? t.title : t.task) ?? '');
+    if (value === null) return;
+    if (field === 'title' && !value.trim()) return;
+    patchThread(t, field === 'title' ? { title: value.trim() } : { task: value.trim() || null }, 'Thread updated');
+  }
+
+  async function patchThread(t, changes, message) {
+    try {
+      const res = await patch(`${base}/threads/${t.id}`, changes);
+      Object.assign(t, res.thread);
+      renderThreads();
+      toast(res.cancelled ? `${message}: ${res.cancelled} queued message${res.cancelled === 1 ? '' : 's'} cancelled` : message);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  function setComposerState() {
+    const t = thread(current);
+    const closed = t?.state === 'closed';
+    composer.text.disabled = closed;
+    composer.text.placeholder = closed ? 'This thread is closed. Reopen it to post here.' : 'Message… (@handle to mention, Ctrl+Enter to send)';
+    if (!room) return;
+    const required = room.settings.requiredMeta.filter((k) => !(k === 'task' && t?.task));
+    composer.meta.placeholder = [
+      required.length ? `meta (required: ${required.map((k) => `${k}=…`).join(', ')})` : 'meta: key=value, …',
+      t?.task ? `task ${t.task} comes from the thread` : null,
+    ].filter(Boolean).join(' · ');
   }
 
   // ---- Transcript -------------------------------------------------------------
@@ -187,10 +328,11 @@ export function roomView({ view }, roomId) {
         send.disabled = true;
         try {
           const res = await post(`${base}/messages`, {
-            body: text.value, type: type.value || undefined, replyTo: replyTo?.id, meta: metaObj,
+            body: text.value, type: type.value || undefined, replyTo: replyTo?.id, thread: replyTo ? undefined : current, meta: metaObj,
           });
           res.notes.forEach((n) => toast(n));
-          addMessage(res.message, true);
+          onMessage(res.message);
+          if (res.message.thread !== current) toast(`Posted in "${thread(res.message.thread)?.title ?? 'another thread'}"`);
           scrollToEnd();
           text.value = '';
           setReply(null);
@@ -204,7 +346,7 @@ export function roomView({ view }, roomId) {
       },
     }, replyBar, h('div', { class: 'compose-box' }, text, suggest), h('div', { class: 'compose-row' }, type, meta, send));
 
-    return { el: form, replyBar, meta };
+    return { el: form, replyBar, meta, text };
   }
 
   function setReply(m) {
@@ -225,9 +367,7 @@ export function roomView({ view }, roomId) {
     title.textContent = r.title;
     stateBadge.textContent = r.state;
     stateBadge.className = `badge ${r.state}`;
-    composer.meta.placeholder = r.settings.requiredMeta.length
-      ? `meta (required: ${r.settings.requiredMeta.map((k) => `${k}=…`).join(', ')})`
-      : 'meta: key=value, …';
+    setComposerState();
     renderRoom();
     const editable = JSON.stringify([r.brief, r.scope, r.settings]);
     if (editable !== editedFrom) {
@@ -294,7 +434,7 @@ export function roomView({ view }, roomId) {
         h('h3', {}, 'Settings'),
         h('label', {}, 'Required meta keys', required),
         h('label', {}, 'Posts per minute, per agent', perMinute),
-        h('label', {}, 'Agent posts per conversation before it waits for you', maxHops),
+        h('label', {}, 'Agent posts per reply chain before it waits for you', maxHops),
         h('label', {}, 'Types whose mentions ask nothing (notify-only)', notifyOnly),
         h('label', {}, 'Minutes an agent may hold a message it claimed', leaseMinutes),
         h('button', {
@@ -328,21 +468,26 @@ export function roomView({ view }, roomId) {
     const { inbox, chains, proposals, failed } = attention;
     if (!inbox.length && !chains.length && !proposals.length && !failed.length) return null;
     const snippet = (m) => h('a', {
-      href: `#/room/${encodeURIComponent(roomId)}`, class: 'snippet-link',
-      onclick: (e) => { e.preventDefault(); flash(m.id); },
-    }, `#${m.id} ${m.author ? '@' + m.author : 'system'}: `, h('span', { class: 'muted' }, m.body.slice(0, 90)));
+      href: `#/room/${encodeURIComponent(roomId)}/thread/${m.thread}`, class: 'snippet-link',
+      onclick: (e) => {
+        e.preventDefault();
+        if (m.thread === current) flash(m.id);
+        else selectThread(m.thread, m.id);
+      },
+    }, m.thread !== current ? h('span', { class: 'chip meta' }, thread(m.thread)?.title ?? 'thread') : null,
+    `#${m.id} ${m.author ? '@' + m.author : 'system'}: `, h('span', { class: 'muted' }, m.body.slice(0, 90)));
 
     return h('section', { class: 'needs-you' },
       h('h3', {}, 'Needs you'),
       chains.map((c) => {
         const more = h('input', { type: 'number', min: 1, max: 100, value: room.settings.maxChainHops, class: 'tiny', title: 'More posts to allow' });
         return h('div', { class: 'attention-item' },
-          h('div', { class: 'small' }, h('strong', {}, 'Conversation at its limit'), ` · ${c.hops} of ${c.maxHops} posts, ${c.held} waiting`),
+          h('div', { class: 'small' }, h('strong', {}, 'Reply chain at its limit'), ` · ${c.hops} of ${c.maxHops} posts, ${c.held} waiting`),
           snippet(c.last),
           h('div', { class: 'button-row' },
-            h('button', { class: 'small primary', onclick: () => act(`${base}/chains/${c.id}/extend`, { hops: Number(more.value) }, 'Conversation extended') }, 'Allow'),
+            h('button', { class: 'small primary', onclick: () => act(`${base}/chains/${c.id}/extend`, { hops: Number(more.value) }, 'Reply chain extended') }, 'Allow'),
             more, h('span', { class: 'muted small' }, 'more'),
-            h('button', { class: 'small danger', onclick: () => confirm('Stop this conversation? Agents\' replies to it will be refused.') && act(`${base}/chains/${c.id}/stop`, {}, 'Conversation stopped') }, 'Stop')));
+            h('button', { class: 'small danger', onclick: () => confirm('Stop this reply chain? Agents\' replies to it will be refused.') && act(`${base}/chains/${c.id}/stop`, {}, 'Reply chain stopped') }, 'Stop')));
       }),
       proposals.map((m) => {
         const note = h('input', { placeholder: 'Note (optional)', value: noteDrafts.get(m.id) ?? '', oninput: (e) => noteDrafts.set(m.id, e.target.value) });
