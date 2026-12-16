@@ -29,6 +29,9 @@ class FakeText extends FakeNode {
   }
 }
 
+// The ids of the elements made since installFakeDom, for document.getElementById.
+let ids = null;
+
 class FakeElement extends FakeNode {
   constructor(tag) {
     super();
@@ -82,6 +85,7 @@ class FakeElement extends FakeNode {
 
   setAttribute(name, value) {
     this.attributes[name] = String(value);
+    if (name === 'id') ids?.set(String(value), this); // so document.getElementById finds it
   }
 
   getAttribute(name) {
@@ -147,6 +151,7 @@ export function installFakeDom(routes) {
     Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   };
   const byId = new Map();
+  ids = byId;
   const storage = new Map();
   const calls = [];
   const sources = [];

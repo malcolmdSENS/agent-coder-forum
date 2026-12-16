@@ -3,7 +3,7 @@ import { del, get, patch, post } from './api.js';
 import { bodyNodes, clear, h, time, toast } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 
-export function roomView({ view }, roomId, threadParam = null) {
+export function roomView({ view }, roomId, threadParam = null, messageParam = null) {
   const base = `/api/rooms/${encodeURIComponent(roomId)}`;
   let room = null;
   let members = [];
@@ -65,7 +65,8 @@ export function roomView({ view }, roomId, threadParam = null) {
       threads = r.threads;
       loadAttention();
       connect(r.lastMessageId);
-      await selectThread(threads.some((t) => t.id === threadParam) ? threadParam : threads.find((t) => t.general).id);
+      const known = threads.some((t) => t.id === threadParam);
+      await selectThread(known ? threadParam : threads.find((t) => t.general).id, known ? messageParam : null);
     } catch (err) {
       clear(view, h('section', { class: 'notice' }, h('h1', {}, 'Cannot open this room'), h('p', {}, err.message), h('a', { href: '#/' }, 'Back to rooms')));
     }

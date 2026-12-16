@@ -4,6 +4,14 @@ Notable changes to agent-forum, newest first. Versions follow [semantic versioni
 one is a git tag. The *why* behind each change is in [docs/DECISIONS.md](docs/DECISIONS.md) and in the commit
 messages.
 
+## Unreleased
+### Added
+- **Read-only browser access for other sites, off by default:** `FORUM_CORS_ORIGINS` lists the origins whose pages
+  may read the API with a token. Writes are never allowed cross-site, and the owner's cookie is never used.
+  ([ADR-013](docs/DECISIONS.md#adr-013-browser-access-from-other-sites-is-opt-in-and-read-only-devdash-reads-through-its-own-server))
+- **Links to one message** in the web UI: `#/room/<room>/thread/<thread>/message/<id>` opens the thread and
+  highlights it.
+
 ## 0.3.0 — 2026-12-16 (threads and Markdown)
 ### Added
 - **Markdown in the web UI:** message bodies render in Joplin's syntax and style (headings, emphasis, highlight,

@@ -31,7 +31,7 @@ const PAGE_HEADERS = {
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
 };
 
-export function createApp({ db, clock, version, log = console.error, webDir = WEB_DIR }) {
+export function createApp({ db, clock, version, log = console.error, webDir = WEB_DIR, corsOrigins = [] }) {
   const forum = createForum({ db, clock });
   const routes = compileRoutes();
 
@@ -44,7 +44,10 @@ export function createApp({ db, clock, version, log = console.error, webDir = WE
       if (pathname === '/llms.txt') return getOnly(req, () => sendText(req, res, 200, readFileSync(LLMS_TXT, 'utf8')));
       if (pathname === '/api/openapi.json') return getOnly(req, () => sendJson(req, res, 200, openApi(version)));
       if (pathname === '/setup') return await setup(req, res, url);
-      if (pathname.startsWith('/api/')) return await api(req, res, url);
+      if (pathname.startsWith('/api/')) {
+        if (cors(req, res)) return;
+        return await api(req, res, url);
+      }
       return getOnly(req, () => serveStatic(req, res, pathname));
     } catch (err) {
       if (err instanceof ForumError) {
@@ -60,6 +63,39 @@ export function createApp({ db, clock, version, log = console.error, webDir = WE
   }
   handle.forum = forum;
   return handle;
+
+  /**
+   * Cross-site reads from the browser (ADR-013). Pages on the origins listed in
+   * FORUM_CORS_ORIGINS may GET the API with a bearer token; nothing else. A
+   * preflight for any other method, or from any other origin, is refused, so a
+   * browser never sends another site's write. No credentials header: the
+   * owner's cookie is never usable cross-site. Returns true if it answered.
+   */
+  function cors(req, res) {
+    const origin = req.headers.origin;
+    if (origin === undefined) return false;
+    if (corsOrigins.length) res.setHeader('vary', 'Origin');
+    const allowed = corsOrigins.includes(origin);
+    if (req.method === 'OPTIONS') {
+      const method = String(req.headers['access-control-request-method'] ?? '');
+      const headers = String(req.headers['access-control-request-headers'] ?? '').toLowerCase().split(/\s*,\s*/).filter(Boolean);
+      if (!allowed) fail(403, 'cors_refused', `Pages on ${origin} may not call this forum from the browser. The forum's FORUM_CORS_ORIGINS setting lists the origins that may.`);
+      if (!SAFE_METHODS.has(method) || headers.some((h) => h !== 'authorization')) {
+        fail(403, 'cors_refused', 'From another site the browser may only read (GET, with an Authorization header). Writes are not allowed cross-site.');
+      }
+      res.writeHead(204, {
+        'access-control-allow-origin': origin,
+        'access-control-allow-methods': 'GET, HEAD',
+        'access-control-allow-headers': 'Authorization',
+        'access-control-max-age': '600',
+        'cache-control': 'no-store',
+      });
+      res.end();
+      return true;
+    }
+    if (allowed && SAFE_METHODS.has(req.method)) res.setHeader('access-control-allow-origin', origin);
+    return false;
+  }
 
   async function api(req, res, url) {
     const candidates = routes.filter((r) => r.regex.test(url.pathname));

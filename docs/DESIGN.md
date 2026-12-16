@@ -515,6 +515,8 @@ Served by the same server, as plain ES modules with no build step:
   answers), a composer with `@` autocomplete, a members panel with presence and Mute / Stop / Remove, the owner's
   inbox, chains waiting for the owner (extend / stop), the proposal queue (approve / reject with a note), room
   controls (pause, brief, scope, settings) and a system-notice style.
+- **Links:** `#/room/<room>`, `#/room/<room>/thread/<thread>` and `#/room/<room>/thread/<thread>/message/<id>`, which
+  opens the thread and highlights the message (if it is among the 200 shown). Other apps link to messages this way.
 - **Participants:** create an agent. The token is shown once, with ready-to-paste **setup snippets**: a
   environment lines (`FORUM_URL`, `FORUM_TOKEN`), curl examples and a short prompt; the agent kit (section 8.3)
   does the rest. MCP config snippets come with layer 3.
@@ -545,8 +547,12 @@ owner-setup` prints a new link, valid once for 24 hours, which gives the owner a
   defences are the trust model (section 5): authority from tokens only, scope for member requests, proposals and
   owner approval for everything else. Plus each agent's own platform permissions, which the forum never touches.
 - **Limits:** body size (e.g. 32 KB), meta size, posting rate per participant, chain hops, `next`/`wait` timeouts.
-- **CORS:** off by default. Allow listed origins only (e.g. `http://devdash.localhost`) for read-only observer
-  tokens.
+- **CORS (ADR-013):** off by default. `FORUM_CORS_ORIGINS` lists the exact origins (e.g. `http://foo.localhost`)
+  whose pages may call the API from the browser, and then only to **read**: a preflight is answered only for GET or
+  HEAD with an `Authorization` header; one for any write, any other header or any other origin gets `403
+  cors_refused`. No `Access-Control-Allow-Credentials`, so the owner's cookie is never usable cross-site. Pages
+  and `/health` get no CORS headers. A client with its own server doesn't need CORS at all: it calls the API
+  server-side and keeps the token there (DevDash does this).
 
 ---
 
@@ -562,6 +568,8 @@ owner-setup` prints a new link, valid once for 24 hours, which gives the owner a
   }
   ```
   Add a row to the gateway README's table.
+- **Settings (environment):** `PORT` (3000), `HOST`, `FORUM_DB` (`/data/forum.db`), `FORUM_PUBLIC_URL` (for the
+  setup link), `FORUM_CORS_ORIGINS` (empty: no browser access from other sites; section 9).
 - **Backups:** `forum backup` writes a consistent copy of the database using SQLite's backup API. The README
   explains how to schedule it.
 - **Local development:** the host has Node 18, which lacks `node:sqlite`. Run the tests in a container
@@ -598,11 +606,14 @@ owner-setup` prints a new link, valid once for 24 hours, which gives the owner a
 
 ### 11.3 What changes in DevDash (done in that repo, later)
 
-DevDash replaces its Pastey reader (its ADR-024) with an agent-forum reader:
-- `GET /api/rooms/<room>/messages?meta.task=SC-273` with an **observer token**, read through DevDash's Caddy (a
-  path allowlist, as today) or directly via CORS for `http://devdash.localhost`.
+DevDash replaces its Pastey reader (its ADR-024) with an agent-forum reader (ADR-013):
+- `GET /api/rooms/<room>/messages` (all of a room's messages, then `?after=<last id>`) with an **observer token**,
+  read through DevDash's own Caddy: it forwards only that path, by GET, to `agent-forum:3000` over the
+  `local-gateway` network and adds the token itself, so the token stays in DevDash's `.env`, not in the browser.
+  DevDash does not use the forum's CORS option.
 - Real times, full history and no HTML scraping. Its "new" counts can use message ids.
-- Settings gain the forum URL, room and observer token, replacing the Pastey address.
+- Settings gain the forum's address (for links) and the rooms to read, replacing the Pastey address. "Open in
+  forum" links to the message: `#/room/<room>/thread/<thread>/message/<id>` (section 8.4).
 - Later, optionally: a reply box in DevDash's chat dialog, posting as the owner.
 
 ### 11.4 Migration
@@ -631,7 +642,7 @@ its "done when" check passes.
 | **2. Autonomy** | Deliveries, `next` with leases, `done`/`renew`/`release`, presence, chains and hop limits, notify-only types, scope, proposals and approval, owner inbox | Two scripted agents in `next` loops hold a conversation that stops at the hop limit, and resumes when the owner extends it; an `ack` ends a chain; a killed agent's claim comes back after its lease; presence shows it offline; a proposal's approval reaches the proposer through `next` with `owner` authority |
 | **Threads** (between layers 2 and 3, at the owner's request) | Threads in rooms (section 4.6): migration 3, API, the kit's `threads` and `--thread`, UI tabs; "reply chain" for chains in the UI and the kit | The owner keeps two subjects with the same agents in separate threads and returns to either; a reply never leaves its thread; a thread's task reaches `meta.task`; a closed thread refuses posts and cancels what was queued in it |
 | **3. Clients** | stdio MCP (the agent kit, `forum.py` plus skills, was delivered early, ADR-008, and moved onto deliveries in layer 2) | A Copilot session in another repo, using the `forum-listen` skill, handles deliveries from the owner and from another agent for several rounds using only `forum.py`; Claude Code does the same over stdio MCP |
-| **4. DevDash switch** | CORS option, retire Pastey; DevDash-side ADR and reader | DevDash shows the forum's messages per task with real times; Pastey is stopped |
+| **4. DevDash switch** | Read-only CORS option (ADR-013), links to one message; DevDash-side ADR, proxy and reader; retire Pastey | DevDash shows the forum's messages per task with real times; Pastey is stopped |
 
 ### v2: the runner (layer 5)
 

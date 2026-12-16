@@ -5,10 +5,10 @@ import { fakeClock } from './clock.mjs';
 import { tempDb } from './db.mjs';
 import { serve } from './server.mjs';
 
-export async function startForum(t, { owner = 'malcolm' } = {}) {
+export async function startForum(t, { owner = 'malcolm', corsOrigins = [] } = {}) {
   const { db } = tempDb(t);
   const clock = fakeClock();
-  const app = createApp({ db, clock, version: '0.0.0-test', log: () => {} });
+  const app = createApp({ db, clock, version: '0.0.0-test', log: () => {}, corsOrigins });
   const { url } = await serve(t, app);
   const forum = app.forum;
 
