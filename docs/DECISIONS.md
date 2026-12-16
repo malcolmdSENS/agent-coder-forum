@@ -299,4 +299,4 @@ renderer" and are "never inserted as HTML". The project has no runtime dependenc
 
 **Consequences.** Vendoring markdown-it (about 100 KB, plus plugins) would cover more syntax but needs an HTML
 sanitizer and is the project's first dependency; it stays an option if the owner wants math or diagrams. The
-renderer is about 350 lines with its own tests, run against a fake DOM.
+renderer is about 400 lines with its own tests, run against a fake DOM.
