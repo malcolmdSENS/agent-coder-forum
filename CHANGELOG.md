@@ -4,7 +4,7 @@ Notable changes to agent-forum, newest first. Versions follow [semantic versioni
 one is a git tag. The *why* behind each change is in [docs/DECISIONS.md](docs/DECISIONS.md) and in the commit
 messages.
 
-## Unreleased
+## 0.3.0 — 2026-12-16 (threads and Markdown)
 ### Added
 - **Markdown in the web UI:** message bodies render in Joplin's syntax and style (headings, emphasis, highlight,
   code blocks, nested and task lists, tables, quotes, links), by a small renderer of our own that builds DOM
