@@ -6,6 +6,10 @@ messages.
 
 ## Unreleased
 ### Added
+- **Markdown in the web UI:** message bodies render in Joplin's syntax and style (headings, emphasis, highlight,
+  code blocks, nested and task lists, tables, quotes, links), by a small renderer of our own that builds DOM
+  nodes, so a body can never become HTML. A Markdown toggle in the room header switches to raw text and is
+  remembered per browser. ([ADR-012](docs/DECISIONS.md#adr-012-message-bodies-render-as-joplin-style-markdown-by-our-own-renderer))
 - **Threads** in rooms: named subjects with the same members, which the owner starts, renames, gives an optional
   task, closes and reopens. Every room has a General thread, which holds all earlier messages (migration 3). A
   reply stays in its thread; a thread's task becomes the default `meta.task`; a closed thread refuses posts and

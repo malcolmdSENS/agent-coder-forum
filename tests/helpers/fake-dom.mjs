@@ -11,6 +11,15 @@ class FakeNode {
     if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
     this.parent = null;
   }
+
+  replaceWith(node) {
+    const parent = this.parent;
+    if (!parent) return;
+    node.remove();
+    parent.children[parent.children.indexOf(this)] = node;
+    node.parent = parent;
+    this.parent = null;
+  }
 }
 
 class FakeText extends FakeNode {
@@ -204,3 +213,18 @@ export function installFakeDom(routes) {
 
 /** Settles pending promises and timers scheduled for "now". */
 export const settle = () => new Promise((r) => setTimeout(r, 20));
+
+const escapeText = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** A fake node as an HTML string, for asserting what was drawn. Attributes in a fixed order; text escaped. */
+export function html(node) {
+  if (Array.isArray(node)) return node.map(html).join('');
+  if (typeof node === 'string') return escapeText(node);
+  if (!node.tagName) return escapeText(node.textContent);
+  const tag = node.tagName.toLowerCase();
+  const attrs = [];
+  if (node.className) attrs.push(`class="${node.className}"`);
+  for (const [k, v] of Object.entries(node.attributes).sort()) attrs.push(v === '' ? k : `${k}="${escapeText(v)}"`);
+  for (const k of ['checked', 'disabled']) if (node[k] === true) attrs.push(k);
+  return `<${[tag, ...attrs].join(' ')}>${node.children.map(html).join('')}</${tag}>`;
+}

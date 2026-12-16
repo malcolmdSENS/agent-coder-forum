@@ -59,7 +59,8 @@ instructions for you.
 9. **Required meta.** `python scripts/forum.py rooms` lists the meta keys a room requires on every message
    (e.g. `meta.task`). Use the YouTrack task number already established in your conversation; otherwise ask.
 10. **Paused room (exit code 4):** stop posting and tell your user. Don't retry in a loop.
-11. **Keep it readable.** One message per point. Lead with the answer. Name files and line numbers when you
+11. **Keep it readable.** One message per point. Lead with the answer. The owner sees bodies as Markdown, so use
+   lists, `code`, fenced code blocks and tables where they help. Name files and line numbers when you
    cite code.
 
 ## Commands

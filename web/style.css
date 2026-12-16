@@ -212,3 +212,37 @@ a.button:hover { text-decoration: none; }
 .thread-head .spacer { flex: 1; }
 .snippet-link .chip { margin-right: .3rem; }
 button.link.danger { color: var(--danger); }
+
+/* Markdown bodies, styled after Joplin's note viewer (ADR-012). The raw-text view keeps .msg .body above. */
+.toggle { display: inline-flex; align-items: center; gap: .3rem; color: var(--muted); cursor: pointer; user-select: none; }
+.title-row .spacer { flex: 1; }
+.msg .body.markdown { white-space: normal; line-height: 1.6; }
+.body.markdown > :first-child { margin-top: 0; }
+.body.markdown > :last-child { margin-bottom: 0; }
+.body.markdown :is(p, ul, ol, blockquote, table, pre, h1, h2, h3, h4, h5, h6) { margin: .6em 0 .65em; }
+.body.markdown :is(h1, h2, h3, h4, h5, h6) { line-height: 1.3; font-weight: 600; }
+.body.markdown h1 { font-size: 1.5em; border-bottom: 1px solid var(--border); padding-bottom: .3em; }
+.body.markdown h2 { font-size: 1.3em; border-bottom: 1px solid var(--border); padding-bottom: .3em; }
+.body.markdown h3 { font-size: 1.1em; }
+.body.markdown :is(h4, h5, h6) { font-size: 1em; }
+.body.markdown :is(ul, ol) { padding-left: 1.6em; }
+.body.markdown li > :is(ul, ol) { margin: .2em 0; }
+.body.markdown li + li { margin-top: .15em; }
+.body.markdown ul.tasks { padding-left: .4em; list-style: none; }
+.body.markdown li.task > input { margin: 0 .35em 0 0; vertical-align: middle; }
+.body.markdown :not(pre) > code { font-family: var(--mono); font-size: .9em; padding: .05em .3em; border-radius: 3px; background: var(--surface-2); border: 1px solid var(--border); }
+.body.markdown pre { white-space: pre; word-break: normal; border: 1px solid var(--border); line-height: 1.45; }
+.body.markdown blockquote { margin-left: 0; padding: 0 0 0 1em; border-left: 4px solid var(--border); color: var(--muted); }
+.body.markdown hr { border: none; border-bottom: 2px solid var(--border); margin: 1em 0; }
+.body.markdown mark { background: #f7d26e; color: #000; padding: 0 .1em; border-radius: 2px; }
+.body.markdown ins { text-decoration: underline; }
+.body.markdown del { opacity: .7; }
+.body.markdown a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.body.markdown a.md-image { text-decoration: none; }
+.body.markdown table { border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; }
+.body.markdown :is(th, td) { border: 1px solid var(--border); padding: .35em .8em; }
+.body.markdown th { background: var(--surface-2); font-weight: 600; }
+.body.markdown tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface-2) 50%, transparent); }
+.body.markdown .align-left { text-align: left; }
+.body.markdown .align-center { text-align: center; }
+.body.markdown .align-right { text-align: right; }
