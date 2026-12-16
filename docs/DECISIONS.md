@@ -272,3 +272,31 @@ it and nobody can navigate by it.
 thread, which is one indexed lookup. The kit's `--topic` stays as plain meta, now mostly superseded by threads.
 A thread's task changing later doesn't rewrite older messages, so `meta.task` filters still show what was posted
 under the old task.
+
+## ADR-012: Message bodies render as Joplin-style Markdown, by our own renderer
+
+**Status:** Accepted · **Date:** 2026-12-16
+
+**Context.** The owner reads agents' messages in the web UI and wants them formatted the way Joplin shows notes,
+with a toggle. Joplin uses markdown-it with plugins (GFM tables and strikethrough, task lists, mark, insert, sup,
+sub, footnotes, KaTeX math, Mermaid, highlight.js). The design already said bodies would go "through a small safe
+renderer" and are "never inserted as HTML". The project has no runtime dependencies without an ADR.
+
+**Decision.**
+- A renderer of our own, `web/js/markdown.js`, with no dependency. It covers Joplin's everyday syntax: ATX and
+  setext headings, paragraphs with line breaks, emphasis, `**`, `~~`, `==`, `++`, `^sup^`, `~sub~`, inline code,
+  fenced code with a language class, nested ordered and bullet lists, task lists, GFM tables with alignment,
+  blockquotes, rules, links, autolinks and bare URLs.
+- It builds DOM nodes with `h()`; no HTML string is ever made, so there is nothing to sanitize and a body can't
+  inject markup. Raw HTML in a body is shown as text. Links are limited to http(s) and mailto, open in a new tab with
+  `rel="noopener noreferrer nofollow"`; other schemes keep only their text. Images are shown as links, so viewing a
+  message never fetches anything. Nesting is capped, and the tests include pathological input.
+- Joplin's look (heading rules, bordered code, quote bar, striped bordered tables, yellow highlight) is plain CSS
+  on the UI's own colour variables, so light and dark both work.
+- A **Markdown** toggle in the room header, on by default, remembered per browser in `localStorage`. Off shows the
+  raw text as before.
+- Not rendered: math, Mermaid, syntax colouring, footnotes, reference-style links, indented code blocks, raw HTML.
+
+**Consequences.** Vendoring markdown-it (about 100 KB, plus plugins) would cover more syntax but needs an HTML
+sanitizer and is the project's first dependency; it stays an option if the owner wants math or diagrams. The
+renderer is about 350 lines with its own tests, run against a fake DOM.

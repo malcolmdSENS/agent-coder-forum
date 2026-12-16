@@ -37,7 +37,7 @@ const ROOM = {
 function routes() {
   return {
     'GET /api/rooms/sc': ROOM,
-    'GET /api/rooms/sc/messages?thread=1&limit=200': { messages: [message(10, 1, 'general chatter')], hasMore: false },
+    'GET /api/rooms/sc/messages?thread=1&limit=200': { messages: [message(10, 1, 'general chatter **bold**')], hasMore: false },
     'GET /api/rooms/sc/messages?thread=2&limit=200': { messages: [message(20, 2, 'about registers')], hasMore: false },
     'GET /api/attention?room=sc': { inbox: [], chains: [], proposals: [], failed: [] },
     'GET /api/participants': { participants: [] },
@@ -98,4 +98,22 @@ test('the room view opens the thread in the URL; switching, live messages, unrea
   fake.sources[0].emit('threads', [...ROOM.threads, threadRow(4, 'Fresh', { messages: 0, lastMessageId: 0 })]);
   await settle();
   assert.deepEqual(view.findAll('thread-tab').map((x) => x.textContent), ['General', 'Register mapSC-273', 'Fresh']);
+});
+
+test('bodies show as Markdown by default; the toggle switches every body on screen and is remembered', async (t) => {
+  const { fake, view } = await open(t);
+  const body = () => view.findAll('transcript')[0].findAll('body')[0];
+  assert.ok(body().classList.contains('markdown'));
+  assert.equal(tag(body(), 'STRONG')[0]?.textContent, 'bold');
+
+  const [box] = tag(view.findAll('toggle')[0], 'INPUT');
+  box.checked = false;
+  await box.dispatch('change');
+  assert.ok(!body().classList.contains('markdown'));
+  assert.equal(body().textContent, 'general chatter **bold**', 'raw text when off');
+  assert.equal(fake.storage.get('forum.markdown'), 'off');
+
+  fake.sources[0].emit('message', message(31, 1, 'live *one*'));
+  await settle();
+  assert.equal(view.findAll('transcript')[0].findAll('body')[1].textContent, 'live *one*', 'new messages follow the setting');
 });

@@ -1,6 +1,7 @@
 // A room: live transcript, composer, members and the owner's controls.
 import { del, get, patch, post } from './api.js';
 import { bodyNodes, clear, h, time, toast } from './dom.js';
+import { renderMarkdown } from './markdown.js';
 
 export function roomView({ view }, roomId, threadParam = null) {
   const base = `/api/rooms/${encodeURIComponent(roomId)}`;
@@ -16,18 +17,22 @@ export function roomView({ view }, roomId, threadParam = null) {
   const seen = new Set();
   const decisionChips = new Map(); // proposal id -> its decision chip, to update in place
   const authors = new Map(); // message id -> author handle, to show who a reply answers
+  const shown = new Map(); // message id -> [message, its body element], to redraw bodies when Markdown is toggled
+  let markdown = localStorage.getItem('forum.markdown') !== 'off'; // per browser (ADR-012)
 
   const transcript = h('div', { class: 'transcript', 'aria-live': 'polite' });
   const panel = h('aside', { class: 'panel' });
   const title = h('h1', {});
   const stateBadge = h('span', { class: 'badge' });
+  const markdownToggle = h('label', { class: 'toggle small', title: 'Show message bodies as formatted Markdown, or as the raw text' },
+    h('input', { type: 'checkbox', checked: markdown, onchange: (e) => setMarkdown(e.target.checked) }), ' Markdown');
   const composer = buildComposer();
   const threadBar = h('nav', { class: 'thread-bar', 'aria-label': 'Threads' });
   const threadHead = h('div', { class: 'thread-head' });
 
   clear(view, h('section', { class: 'room' },
     h('div', { class: 'room-main' },
-      h('div', { class: 'room-head' }, h('a', { href: '#/', class: 'muted small' }, '← Rooms'), h('div', { class: 'title-row' }, title, stateBadge)),
+      h('div', { class: 'room-head' }, h('a', { href: '#/', class: 'muted small' }, '← Rooms'), h('div', { class: 'title-row' }, title, stateBadge, h('span', { class: 'spacer' }), markdownToggle)),
       threadBar,
       threadHead,
       transcript,
@@ -108,6 +113,7 @@ export function roomView({ view }, roomId, threadParam = null) {
     setReply(null);
     renderThreads();
     seen.clear();
+    shown.clear();
     clear(transcript, h('p', { class: 'muted center' }, 'Loading…'));
     try {
       const page = await get(`${base}/messages?thread=${id}&limit=200`);
@@ -233,6 +239,8 @@ export function roomView({ view }, roomId, threadParam = null) {
       setDecision(decision, m.decision);
       decisionChips.set(m.id, decision);
     }
+    const body = renderBody(m, handles);
+    shown.set(m.id, [m, body]);
     const el = h('article', { class: `msg authority-${m.authority}${m.type === 'notice' ? ' notice-msg' : ''}`, id: `m${m.id}` },
       h('header', {},
         h('strong', { class: 'author' }, m.author ? `@${m.author}` : 'system'),
@@ -246,7 +254,7 @@ export function roomView({ view }, roomId, threadParam = null) {
         h('span', { class: 'spacer' }),
         h('span', { class: 'muted small', title: `${m.createdAt} · chain ${m.chain}` }, `#${m.id} · ${time(m.createdAt)}`),
         m.authority === 'system' ? null : h('button', { class: 'link small', type: 'button', onclick: () => setReply(m) }, 'Reply')),
-      h('div', { class: 'body' }, bodyNodes(m.body, handles)));
+      body);
     transcript.append(el);
     if (live && atEnd) scrollToEnd();
   }
@@ -254,6 +262,23 @@ export function roomView({ view }, roomId, threadParam = null) {
   /** The handles a message mentions that its body doesn't already show (a mention sent as a field, not written in). */
   function addressees(m) {
     return (m.mentions ?? []).filter((x) => !new RegExp(`@${x}(?![\\w-])`, 'i').test(m.body));
+  }
+
+  function renderBody(m, handles = new Set(members.map((x) => x.handle))) {
+    return markdown
+      ? h('div', { class: 'body markdown' }, renderMarkdown(m.body, handles))
+      : h('div', { class: 'body' }, bodyNodes(m.body, handles));
+  }
+
+  /** Markdown on or off, for this browser: redraws the bodies on screen. */
+  function setMarkdown(on) {
+    markdown = on;
+    localStorage.setItem('forum.markdown', on ? 'on' : 'off');
+    for (const [id, [m, old]] of shown) {
+      const body = renderBody(m);
+      old.replaceWith(body);
+      shown.set(id, [m, body]);
+    }
   }
 
   function setDecision(chip, decision) {
