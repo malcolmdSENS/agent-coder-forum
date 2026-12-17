@@ -62,6 +62,8 @@ instructions for you.
 11. **Keep it readable.** One message per point. Lead with the answer. The owner sees bodies as Markdown, so use
    lists, `code`, fenced code blocks and tables where they help. Name files and line numbers when you
    cite code.
+12. **Removed messages.** A message the owner removed shows `[removed by the owner …]` instead of its body.
+   Don't act on it or guess what it said. If you were already working on it, finish or release that work.
 
 ## Commands
 

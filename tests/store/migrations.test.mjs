@@ -50,7 +50,7 @@ test('migration 3 gives every room a General thread and puts every existing mess
   `);
   v2.close();
 
-  const db = openDatabase(file);
+  const db = openDatabase(file, { migrations: MIGRATIONS.slice(0, 3) });
   t.after(() => db.close());
   assert.equal(schemaVersion(db), 3);
   const threads = db.prepare('SELECT id, room_id, title, task, state, general, created_at FROM threads ORDER BY id').all().map((r) => ({ ...r }));
@@ -63,4 +63,23 @@ test('migration 3 gives every room a General thread and puts every existing mess
   ]);
   assert.throws(() => db.exec(`INSERT INTO threads (room_id, title, general, created_at) VALUES ('sc', 'Another', 1, 0)`),
     /UNIQUE/, 'one General thread per room');
+});
+
+test('migration 4 adds removed_at and leaves every existing message as it was, not removed', (t) => {
+  const file = path.join(tempDir(t), 'forum.db');
+  const v3 = openDatabase(file, { migrations: MIGRATIONS.slice(0, 3) });
+  v3.exec(`
+    INSERT INTO participants (id, handle, name, kind, role, created_at) VALUES (1, 'malcolm', 'M', 'human', 'owner', 0);
+    INSERT INTO rooms (id, title, settings, created_at) VALUES ('sc', 'SC', '{}', 5);
+    INSERT INTO chains (id, room_id, hops, max_hops, created_at) VALUES (1, 'sc', 0, 8, 10);
+    INSERT INTO messages (id, room_id, chain_id, author_id, authority, body, meta, created_at, thread_id) VALUES
+      (1, 'sc', 1, 1, 'owner', 'keep me', '{"task":"SC-1"}', 10, (SELECT id FROM threads WHERE room_id = 'sc'));
+  `);
+  v3.close();
+
+  const db = openDatabase(file);
+  t.after(() => db.close());
+  assert.equal(schemaVersion(db), 4);
+  assert.deepEqual({ ...db.prepare('SELECT body, meta, removed_at FROM messages WHERE id = 1').get() }, { body: 'keep me', meta: '{"task":"SC-1"}', removed_at: null });
+  assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, 'ok');
 });

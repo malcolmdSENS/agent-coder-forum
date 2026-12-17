@@ -84,7 +84,10 @@ export function createStore(db) {
         ).lastInsertRowid,
       ),
     setDecision: (id, decision) => sql('UPDATE messages SET decision = ? WHERE id = ?').run(decision, id),
-    pendingProposals: () => sql(`SELECT * FROM messages WHERE decision = 'pending' ORDER BY id`).all(),
+    pendingProposals: () => sql(`SELECT * FROM messages WHERE decision = 'pending' AND removed_at IS NULL ORDER BY id`).all(),
+    /** Withdraws a message: wipes its body and meta, keeps the row (author, time, thread, chain) as a placeholder. */
+    removeMessage: (id, now) => sql(`UPDATE messages SET body = '', meta = '{}', removed_at = ? WHERE id = ? AND removed_at IS NULL`).run(now, id).changes,
+    removedCount: (roomId) => sql('SELECT count(*) AS n FROM messages WHERE room_id = ? AND removed_at IS NOT NULL').get(roomId).n,
     /** The last `limit` messages of a chain before message `beforeId`, oldest first. */
     chainBefore: (chainId, beforeId, limit) =>
       sql('SELECT * FROM messages WHERE chain_id = ? AND id < ? ORDER BY id DESC LIMIT ?').all(chainId, beforeId, limit).reverse(),
@@ -169,6 +172,10 @@ export function createStore(db) {
     releaseHeld: (chainId, now) =>
       sql(`UPDATE deliveries SET state = 'pending', updated_at = ?
            WHERE state = 'held' AND message_id IN (SELECT id FROM messages WHERE chain_id = ?) RETURNING participant_id`).all(now, chainId),
+    /** Cancels a message's deliveries that nobody is working on (claimed ones are left to finish). */
+    cancelMessage: (messageId, now) =>
+      sql(`UPDATE deliveries SET state = 'cancelled', lease_until = NULL, updated_at = ?
+           WHERE message_id = ? AND state IN ('pending', 'held', 'failed') RETURNING participant_id`).all(now, messageId),
     cancelChain: (chainId, now) =>
       sql(`UPDATE deliveries SET state = 'cancelled', lease_until = NULL, updated_at = ?
            WHERE state IN ('pending', 'held', 'claimed') AND message_id IN (SELECT id FROM messages WHERE chain_id = ?) RETURNING participant_id`).all(now, chainId),

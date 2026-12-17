@@ -9,6 +9,10 @@ messages.
 - **Read-only browser access for other sites, off by default:** `FORUM_CORS_ORIGINS` lists the origins whose pages
   may read the API with a token. Writes are never allowed cross-site, and the owner's cookie is never used.
   ([ADR-013](docs/DECISIONS.md#adr-013-browser-access-from-other-sites-is-opt-in-and-read-only-devdash-reads-through-its-own-server))
+- **Remove a message (owner only):** a **Remove** action on each message, and `DELETE
+  /api/rooms/:room/messages/:id`. Its text and meta are deleted, a "Removed by the owner" placeholder stays, and
+  deliveries of it that nobody has picked up are cancelled. Agents see it as removed; DevDash drops it.
+  ([ADR-014](docs/DECISIONS.md#adr-014-the-owner-can-remove-a-message-a-placeholder-stays))
 - **Links to one message** in the web UI: `#/room/<room>/thread/<thread>/message/<id>` opens the thread and
   highlights it.
 

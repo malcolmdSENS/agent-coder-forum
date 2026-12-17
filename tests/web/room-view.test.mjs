@@ -42,6 +42,7 @@ function routes() {
     'GET /api/attention?room=sc': { inbox: [], chains: [], proposals: [], failed: [] },
     'GET /api/participants': { participants: [] },
     'POST /api/rooms/sc/messages': (body) => ({ message: { ...message(21, body.thread, body.body) }, notes: [] }),
+    'DELETE /api/rooms/sc/messages/10': { message: { ...message(10, 1, ''), meta: {}, removed: '2026-12-17T10:00:00.000Z' }, cancelled: 1 },
   };
 }
 
@@ -131,4 +132,32 @@ test('a link to a message in an unknown thread opens General and highlights noth
   const { view } = await open(t, 99, 20);
   assert.match(view.findAll('transcript')[0].textContent, /general chatter/);
   assert.equal(document.getElementById('m10').classList.contains('flash'), false);
+});
+
+test('the owner removes a message: it asks first, then a placeholder replaces it; another tab\'s removal arrives live', async (t) => {
+  const { fake, view } = await open(t);
+  const removedAt = '2026-12-17T10:00:00.000Z';
+  const placeholder = (m) => ({ ...m, body: '', meta: {}, removed: removedAt });
+  let asked = 0;
+  globalThis.confirm = () => (asked += 1) > 1; // the first time, the owner says no
+  const removeButton = () => document.getElementById('m10').children[0].children.find((c) => c.textContent === 'Remove');
+
+  await removeButton().click();
+  await settle();
+  assert.equal(fake.calls.filter((c) => c.key.startsWith('DELETE')).length, 0, 'nothing removed when the owner says no');
+
+  await removeButton().click();
+  await settle();
+  assert.deepEqual(fake.calls.filter((c) => c.key.startsWith('DELETE')).map((c) => c.key), ['DELETE /api/rooms/sc/messages/10']);
+  const el = document.getElementById('m10');
+  assert.ok(el.classList.contains('removed'));
+  assert.match(el.textContent, /Removed by the owner/);
+  assert.doesNotMatch(el.textContent, /general chatter/);
+  assert.ok(!el.children[0].children.some((c) => c.textContent === 'Remove' || c.textContent === 'Reply'), 'no Reply or Remove on a placeholder');
+  assert.match(fake.toasts().textContent, /1 queued delivery cancelled/);
+
+  fake.sources[0].emit('message', message(11, 1, 'another'));
+  fake.sources[0].emit('removed', placeholder(message(11, 1, 'another')));
+  assert.match(document.getElementById('m11').textContent, /Removed by the owner/);
+  assert.doesNotMatch(view.findAll('transcript')[0].textContent, /another/);
 });

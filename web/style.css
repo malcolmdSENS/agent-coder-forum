@@ -246,3 +246,7 @@ button.link.danger { color: var(--danger); }
 .body.markdown .align-left { text-align: left; }
 .body.markdown .align-center { text-align: center; }
 .body.markdown .align-right { text-align: right; }
+
+/* A message the owner removed (ADR-014): a placeholder in its place. */
+.msg.removed { background: var(--surface-2); border-style: dashed; }
+.msg .body.removed-note { color: var(--muted); font-style: italic; }

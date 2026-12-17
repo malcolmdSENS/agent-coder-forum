@@ -33,7 +33,7 @@ export function createForum({ db, clock }) {
   const roomView = (r) => ({
     id: r.id, title: r.title, brief: r.brief, scope: r.scope, state: r.state,
     settings: { ...DEFAULT_SETTINGS, ...JSON.parse(r.settings) },
-    lastMessageId: store.lastMessageId(r.id), createdAt: iso(r.created_at),
+    lastMessageId: store.lastMessageId(r.id), removedMessages: store.removedCount(r.id), createdAt: iso(r.created_at),
   });
 
   function messageView(m) {
@@ -52,6 +52,7 @@ export function createForum({ db, clock }) {
       chain: m.chain_id,
       meta: JSON.parse(m.meta),
       decision: m.decision,
+      removed: m.removed_at === null || m.removed_at === undefined ? null : iso(m.removed_at),
       createdAt: iso(m.created_at),
     };
   }
@@ -797,6 +798,29 @@ export function createForum({ db, clock }) {
     },
 
     /**
+     * Owner: remove a message (ADR-014). Its body and meta are wiped and it stays as a placeholder ("removed"), so
+     * replies and numbering hold. Deliveries of it that nobody has claimed are cancelled; claimed ones are left to
+     * finish. Removing it again changes nothing.
+     */
+    removeMessage(actor, roomId, messageId) {
+      requireOwner(actor);
+      access(actor, roomId);
+      const m = store.message(messageId);
+      if (!m || m.room_id !== roomId) fail(404, 'not_found', `There is no message ${messageId} in room "${roomId}".`);
+      if (m.removed_at) return { message: messageView(m), cancelled: 0 };
+      const cancelled = store.transaction(() => {
+        store.removeMessage(m.id, clock.now());
+        return store.cancelMessage(m.id, clock.now());
+      });
+      const view = messageView(store.message(m.id));
+      wake(cancelled.map((r) => r.participant_id));
+      emit(roomId, { type: 'removed', message: view });
+      if (cancelled.length) emitMembers(roomId);
+      emitAttention(roomId);
+      return { message: view, cancelled: cancelled.length };
+    },
+
+    /**
      * Approve or reject a proposal. The decision is posted in its chain as an owner message mentioning the proposer,
      * so it reaches the proposer through next with owner authority (section 5).
      */
@@ -807,6 +831,7 @@ export function createForum({ db, clock }) {
       const note = checkText(input.note ?? '', 'note', LIMITS.textChars);
       const m = store.message(messageId);
       if (!m || m.room_id !== roomId) fail(404, 'not_found', `There is no message ${messageId} in room "${roomId}".`);
+      if (m.removed_at) fail(409, 'message_removed', `Message #${messageId} was removed by the owner.`);
       if (m.decision !== 'pending') fail(409, 'not_pending', `Message #${messageId} is not a proposal waiting for a decision.`);
       const proposer = store.participantById(m.author_id);
       const verdict = decision === 'approved' ? 'approved your proposal' : 'rejected your proposal; don\'t go ahead with it';

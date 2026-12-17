@@ -75,6 +75,7 @@ export function roomView({ view }, roomId, threadParam = null, messageParam = nu
   function connect(after) {
     source = new EventSource(`${base}/stream?after=${after}`);
     source.addEventListener('message', (e) => onMessage(JSON.parse(e.data)));
+    source.addEventListener('removed', (e) => onRemoved(JSON.parse(e.data)));
     source.addEventListener('threads', (e) => setThreads(JSON.parse(e.data)));
     source.addEventListener('room', (e) => setRoom({ ...room, ...JSON.parse(e.data) }));
     source.addEventListener('members', (e) => setMembers(JSON.parse(e.data)));
@@ -233,6 +234,30 @@ export function roomView({ view }, roomId, threadParam = null, messageParam = nu
     authors.set(m.id, m.author);
     transcript.querySelector('.empty')?.remove();
     const atEnd = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
+    transcript.append(messageElement(m));
+    if (live && atEnd) scrollToEnd();
+  }
+
+  /** A message the owner removed (here or in another tab): redraw it in place as a placeholder. */
+  function onRemoved(m) {
+    const old = shown.get(m.id);
+    if (!old) return;
+    const el = document.getElementById(`m${m.id}`);
+    if (el) el.replaceWith(messageElement(m));
+  }
+
+  async function removeMessage(m) {
+    if (!confirm(`Remove message #${m.id}? Its text is deleted for everyone and can't be brought back. A placeholder stays, and work it queued that nobody has picked up is cancelled.`)) return;
+    try {
+      const r = await del(`${base}/messages/${m.id}`);
+      onRemoved(r.message);
+      toast(r.cancelled ? `Message removed; ${r.cancelled} queued ${r.cancelled === 1 ? 'delivery' : 'deliveries'} cancelled` : 'Message removed');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  function messageElement(m) {
     const handles = new Set(members.map((x) => x.handle));
     let decision = null;
     if (m.decision) {
@@ -242,7 +267,7 @@ export function roomView({ view }, roomId, threadParam = null, messageParam = nu
     }
     const body = renderBody(m, handles);
     shown.set(m.id, [m, body]);
-    const el = h('article', { class: `msg authority-${m.authority}${m.type === 'notice' ? ' notice-msg' : ''}`, id: `m${m.id}` },
+    return h('article', { class: `msg authority-${m.authority}${m.type === 'notice' ? ' notice-msg' : ''}${m.removed ? ' removed' : ''}`, id: `m${m.id}` },
       h('header', {},
         h('strong', { class: 'author' }, m.author ? `@${m.author}` : 'system'),
         m.authority !== 'member' ? h('span', { class: `badge ${m.authority}` }, m.authority) : null,
@@ -254,18 +279,19 @@ export function roomView({ view }, roomId, threadParam = null, messageParam = nu
           authors.get(m.replyTo) ? `↩ @${authors.get(m.replyTo)} #${m.replyTo}` : `↩ #${m.replyTo}`) : null,
         h('span', { class: 'spacer' }),
         h('span', { class: 'muted small', title: `${m.createdAt} · chain ${m.chain}` }, `#${m.id} · ${time(m.createdAt)}`),
-        m.authority === 'system' ? null : h('button', { class: 'link small', type: 'button', onclick: () => setReply(m) }, 'Reply')),
+        m.authority === 'system' || m.removed ? null : h('button', { class: 'link small', type: 'button', onclick: () => setReply(m) }, 'Reply'),
+        m.removed ? null : h('button', { class: 'link small danger', type: 'button', title: 'Remove this message for everyone', onclick: () => removeMessage(m) }, 'Remove')),
       body);
-    transcript.append(el);
-    if (live && atEnd) scrollToEnd();
   }
 
   /** The handles a message mentions that its body doesn't already show (a mention sent as a field, not written in). */
   function addressees(m) {
+    if (m.removed) return [];
     return (m.mentions ?? []).filter((x) => !new RegExp(`@${x}(?![\\w-])`, 'i').test(m.body));
   }
 
   function renderBody(m, handles = new Set(members.map((x) => x.handle))) {
+    if (m.removed) return h('div', { class: 'body removed-note' }, `Removed by the owner · ${time(m.removed)}`);
     return markdown
       ? h('div', { class: 'body markdown' }, renderMarkdown(m.body, handles))
       : h('div', { class: 'body' }, bodyNodes(m.body, handles));
