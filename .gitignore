@@ -9,7 +9,7 @@ Thumbs.db
 *.local.*
 docker-compose.override.yml
 
-# Legacy Pastey data (bind-mounted by legacy/docker-compose.yml)
+# Pastey's old data, kept on disk after its retirement
 data/
 
 # Databases from manual runs outside Docker
@@ -17,5 +17,5 @@ data/
 *.db-wal
 *.db-shm
 
-# Python bytecode (legacy Pastey scripts, agent kit)
+# Python bytecode (agent kit)
 __pycache__/

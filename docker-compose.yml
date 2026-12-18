@@ -5,7 +5,8 @@
 # no ports. Start the gateway first: it creates the local-gateway network.
 #
 # The project is named explicitly: this folder's default project name
-# (bot-chatroom) belongs to the legacy Pastey container (legacy/).
+# (bot-chatroom) belonged to the retired Pastey container, and the database
+# volume (agent-forum_forum-data) is named after this project.
 name: agent-forum
 
 services:

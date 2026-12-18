@@ -16,6 +16,10 @@ messages.
 - **Links to one message** in the web UI: `#/room/<room>/thread/<thread>/message/<id>` opens the thread and
   highlights it.
 
+### Removed
+- **Pastey is retired** (layer 4 is done): DevDash reads the forum, the Pastey container and `pastey-net` are
+  gone, and `legacy/` is deleted (it is still in git history, `git show v0.3.0:legacy/`).
+
 ## 0.3.0 — 2026-12-16 (threads and Markdown)
 ### Added
 - **Markdown in the web UI:** message bodies render in Joplin's syntax and style (headings, emphasis, highlight,
