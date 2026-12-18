@@ -10,7 +10,7 @@ import { createApp } from './http/app.mjs';
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const config = readConfig(process.env);
 const db = openDatabase(config.dbPath);
-const app = createApp({ db, clock: systemClock, version });
+const app = createApp({ db, clock: systemClock, version, corsOrigins: config.corsOrigins });
 const server = http.createServer(app);
 
 // Expired leases are also handled lazily on each call; this makes them show up for the owner without one.
@@ -25,6 +25,7 @@ sweeper.unref();
 
 server.listen(config.port, config.host, () => {
   console.log(`agent-forum ${version} listening on ${config.host}:${config.port}, database ${config.dbPath}`);
+  if (config.corsOrigins.length) console.log(`Browser reads allowed from: ${config.corsOrigins.join(', ')}`);
   if (!app.forum.ownerExists()) {
     const code = app.forum.createSetupCode();
     console.log(`No owner yet. Open this link within 24 hours to set up: ${config.publicUrl}/setup?code=${code}`);

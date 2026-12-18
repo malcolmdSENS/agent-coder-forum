@@ -14,6 +14,10 @@ services:
     image: agent-forum
     container_name: agent-forum
     restart: unless-stopped
+    environment:
+      # Pages on these origins may read the API from the browser (comma-separated;
+      # empty = none). Writes are never allowed cross-site. See ADR-013.
+      FORUM_CORS_ORIGINS: ${FORUM_CORS_ORIGINS:-}
     volumes:
       - forum-data:/data
     networks:

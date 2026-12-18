@@ -47,11 +47,11 @@ function routes() {
 
 const tag = (el, name) => (el.tagName === name ? [el] : []).concat(...(el.children ?? []).filter((c) => c.children).map((c) => tag(c, name)));
 
-async function open(t, threadParam = null) {
+async function open(t, threadParam = null, messageParam = null) {
   const fake = installFakeDom(routes());
   const { roomView } = await import('../../web/js/room.js');
   const view = document.createElement('main');
-  const cleanup = roomView({ view }, 'sc', threadParam);
+  const cleanup = roomView({ view }, 'sc', threadParam, messageParam);
   t.after(() => {
     cleanup();
     fake.restore();
@@ -116,4 +116,19 @@ test('bodies show as Markdown by default; the toggle switches every body on scre
   fake.sources[0].emit('message', message(31, 1, 'live *one*'));
   await settle();
   assert.equal(view.findAll('transcript')[0].findAll('body')[1].textContent, 'live *one*', 'new messages follow the setting');
+});
+
+test('a link to one message opens its thread and shows the message', async (t) => {
+  const { fake, view } = await open(t, 2, 20);
+  assert.match(view.findAll('thread-head')[0].textContent, /Register map/);
+  assert.equal(fake.location.hash, '#/room/sc/thread/2');
+  assert.ok(document.getElementById('m20').classList.contains('flash'), 'message #20 is highlighted');
+  assert.equal(document.getElementById('m20').tagName, 'ARTICLE');
+  assert.doesNotMatch(fake.toasts().textContent, /not loaded/);
+});
+
+test('a link to a message in an unknown thread opens General and highlights nothing', async (t) => {
+  const { view } = await open(t, 99, 20);
+  assert.match(view.findAll('transcript')[0].textContent, /general chatter/);
+  assert.equal(document.getElementById('m10').classList.contains('flash'), false);
 });
