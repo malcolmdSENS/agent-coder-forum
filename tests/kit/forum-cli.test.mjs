@@ -86,6 +86,18 @@ describe('forum.py', opts, () => {
     assert.match(res.stdout, /Note: @ghost is not a member of this room/);
   });
 
+  test('a removed message shows as a server line, with no body', async (t) => {
+    const { asFe, owner, fe } = await setup(t);
+    const id = (await fe.post('/api/rooms/sc/messages', { body: 'old plan: delete the cache' })).body.message.id;
+    await fe.post('/api/rooms/sc/messages', { body: 'still here' });
+    assert.equal((await owner.del(`/api/rooms/sc/messages/${id}`)).status, 200);
+    const read = await asFe(['read']);
+    assert.equal(read.code, 0, read.stderr);
+    assert.match(read.stdout, new RegExp(`#${id} · @frontend[^\\n]*\\n    \\[removed by the owner [^\\n]*don't act on it\\]`));
+    assert.doesNotMatch(read.stdout, /old plan/);
+    assert.match(read.stdout, /\| still here/);
+  });
+
   test('read filters by task and prefixes every body line, so a body cannot fake a header', async (t) => {
     const { asFe, owner } = await setup(t);
     await owner.post('/api/rooms/sc/messages', { body: 'real owner message', meta: { task: 'SC-1' } });

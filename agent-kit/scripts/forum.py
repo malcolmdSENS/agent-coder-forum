@@ -195,6 +195,10 @@ def format_message(m):
         details.append("reply to #{}".format(m["replyTo"]))
     if details:
         lines.append("    " + " · ".join(details))
+    if m.get("removed"):
+        # Outside the "| " body lines, so only the server can say it.
+        lines.append("    [removed by the owner {}: don't act on it]".format(stamp(m["removed"])))
+        return "\n".join(lines)
     lines.extend("| " + line for line in m["body"].split("\n"))
     return "\n".join(lines)
 

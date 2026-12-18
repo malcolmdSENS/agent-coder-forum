@@ -122,7 +122,7 @@ export const ROUTES = [
       const send = (event) => {
         if (!started) start();
         const id = event.type === 'message' ? `id: ${event.message.id}\n` : '';
-        const data = event.type === 'message' ? event.message : event.type === 'room' ? event.room : event.type === 'members' ? event.members
+        const data = event.type === 'message' || event.type === 'removed' ? event.message : event.type === 'room' ? event.room : event.type === 'members' ? event.members
           : event.type === 'threads' ? event.threads : event.type === 'attention' ? {} : { reason: event.reason };
         res.write(`event: ${event.type}\n${id}data: ${JSON.stringify(data)}\n\n`);
         if (event.type === 'closed') res.end();
@@ -232,6 +232,12 @@ export const ROUTES = [
     summary: 'Reject a proposal, with an optional note. Posted like an approval.',
     body: '{"note"?: "..."}',
     handler: async ({ forum, actor, params, req }) => json(forum.decideProposal(actor, params.room, intParam(params.id, 'message'), 'rejected', await readJson(req))),
+  },
+
+  {
+    method: 'DELETE', path: '/api/rooms/:room/messages/:id', who: 'owner',
+    summary: 'Remove a message. Its body and meta are wiped and it stays as a placeholder ("removed" is set), so replies still point at it. Deliveries of it that nobody has claimed are cancelled.',
+    handler: ({ forum, actor, params }) => json(forum.removeMessage(actor, params.room, intParam(params.id, 'message'))),
   },
 
   // Participants

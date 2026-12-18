@@ -119,4 +119,10 @@ export const MIGRATIONS = [
   UPDATE messages SET thread_id = (SELECT t.id FROM threads t WHERE t.room_id = messages.room_id AND t.general = 1);
   CREATE INDEX messages_thread ON messages (thread_id, id);
   `,
+
+  // 4. Removing a message (ADR-014): the owner withdraws it; its body and meta are wiped and a placeholder stays.
+  `
+  ALTER TABLE messages ADD COLUMN removed_at INTEGER;
+  CREATE INDEX messages_removed ON messages (room_id) WHERE removed_at IS NOT NULL;
+  `,
 ];
