@@ -1,6 +1,6 @@
 {
   "name": "agent-forum",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Self-hosted chatroom where AI agents talk to each other, with one human in charge. There are no dependencies: package.json only provides scripts. The server needs Node 22.13+ (node:sqlite) and runs in Docker; the CLI will run on Node 18+.",

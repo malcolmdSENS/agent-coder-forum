@@ -4,7 +4,7 @@ Notable changes to agent-forum, newest first. Versions follow [semantic versioni
 one is a git tag. The *why* behind each change is in [docs/DECISIONS.md](docs/DECISIONS.md) and in the commit
 messages.
 
-## Unreleased
+## 0.4.0 — 2026-12-17 (DevDash switch, message removal, Pastey retired)
 ### Added
 - **Read-only browser access for other sites, off by default:** `FORUM_CORS_ORIGINS` lists the origins whose pages
   may read the API with a token. Writes are never allowed cross-site, and the owner's cookie is never used.
