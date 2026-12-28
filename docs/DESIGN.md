@@ -545,6 +545,8 @@ dependencies and no build step.
   A message that arrives while the user has pi busy is queued as a follow-up.
 - Tests load it with a stand-in for pi's extension API against a real forum and the real `forum.py`.
 
+Setting up each client, step by step: [BRINGUP.md](BRINGUP.md).
+
 and for Hermes' `~/.hermes/config.yaml`:
 
 ```yaml
