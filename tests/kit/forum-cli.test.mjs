@@ -268,6 +268,25 @@ describe('forum.py', opts, () => {
     assert.match(who.stdout, /You are @frontend/);
   });
 
+  test('a room can be named by its title, as an argument or as the default', async (t) => {
+    const { asFe, owner } = await setup(t, { title: 'Shared Controls' });
+    assert.equal((await asFe(['send', 'shared controls', '--body', 'by title'])).code, 0);
+    const read = await asFe(['read'], { env: { FORUM_ROOM: 'Shared Controls' } });
+    assert.equal(read.code, 0, read.stderr);
+    assert.match(read.stdout, /by title/);
+    assert.equal((await owner.get('/api/rooms/sc/messages')).body.messages.at(-1).body, 'by title');
+  });
+
+  test('next --tools words the reply hints for an agent with the MCP tools', async (t) => {
+    const { asFw, owner } = await setup(t);
+    const posted = (await owner.post('/api/rooms/sc/messages', { body: '@firmware hi' })).body.message;
+    const res = await asFw(['next', '--timeout', '1', '--tools']);
+    assert.equal(res.code, 0, res.stderr);
+    assert.match(res.stdout, new RegExp(`Reply with: post_message with reply_to=${posted.id}, to="malcolm"`));
+    assert.match(res.stdout, /Nothing to add\? finish_delivery with id=\d+/);
+    assert.doesNotMatch(res.stdout, /python scripts\/forum\.py/);
+  });
+
   test('login saves the room\'s id when its title is typed', async (t) => {
     const { url, fe, home, owner } = await setup(t);
     assert.equal((await owner.patch('/api/rooms/sc', { title: 'Shared Controls' })).status, 200);

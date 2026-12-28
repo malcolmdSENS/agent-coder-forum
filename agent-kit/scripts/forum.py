@@ -251,8 +251,15 @@ def log_send(text):
 # ---- Commands -----------------------------------------------------------------------------------------------
 
 
-def need_room(args, cfg):
+def pick_room(args, cfg, forum):
+    """The room asked for (argument, FORUM_ROOM or the saved default) as an id: a room's title works too, since
+    that is the name people see. None if no room is set."""
     room = getattr(args, "room", None) or cfg["room"]
+    return room_id(forum.call("GET", "/api/rooms")["rooms"], room) if room else None
+
+
+def need_room(args, cfg, forum):
+    room = pick_room(args, cfg, forum)
     if not room:
         raise Failure("Which room? Pass it as an argument, set FORUM_ROOM, or save a default with `login`.", EXIT_USAGE)
     return room
@@ -340,7 +347,7 @@ def cmd_rooms(args, cfg, forum):
 
 
 def cmd_room(args, cfg, forum):
-    r = forum.call("GET", room_path(need_room(args, cfg)))
+    r = forum.call("GET", room_path(need_room(args, cfg, forum)))
     if args.json:
         return emit_json(r)
     say(describe_room(r))
@@ -365,7 +372,7 @@ def describe_thread(t):
 
 
 def cmd_threads(args, cfg, forum):
-    threads = forum.call("GET", room_path(need_room(args, cfg), "/threads"))["threads"]
+    threads = forum.call("GET", room_path(need_room(args, cfg, forum), "/threads"))["threads"]
     if args.json:
         return emit_json(threads)
     for t in threads:
@@ -374,7 +381,7 @@ def cmd_threads(args, cfg, forum):
 
 
 def cmd_read(args, cfg, forum):
-    room = need_room(args, cfg)
+    room = need_room(args, cfg, forum)
     query = {"limit": args.limit, "after": args.after, "before": args.before, "thread": args.thread, "chain": args.chain}
     if args.mentions_me:
         query["mentions"] = "me"
@@ -413,7 +420,7 @@ def address(body, handles):
 
 
 def cmd_send(args, cfg, forum):
-    room = need_room(args, cfg)
+    room = need_room(args, cfg, forum)
     body = read_body(args)
     if body is None or not body.strip():
         raise Failure("Give the message with --body TEXT, --body - (read stdin) or --body-file PATH.", EXIT_USAGE)
@@ -446,7 +453,7 @@ def cmd_send(args, cfg, forum):
 
 
 def cmd_wait(args, cfg, forum):
-    room = need_room(args, cfg)
+    room = need_room(args, cfg, forum)
     result = forum.get(room_path(room, "/wait"), after=args.after, timeout=args.timeout)
     if args.json:
         emit_json(result)
@@ -468,7 +475,7 @@ def reply_hint(room, m, delivery_id, thread=None):
     task = (m.get("meta") or {}).get("task")
     if thread and thread.get("task") == task:
         task = None  # the thread gives it
-    if in_mcp():
+    if in_mcp() or getattr(_out, "tools", False):  # `next --tools`: for an agent that has the MCP tools
         return "\n".join([
             "Reply with: post_message with reply_to={}{}{} (that completes the delivery)".format(
                 m["id"], ', to="{}"'.format(m["author"]) if m.get("author") else "", ', task="{}"'.format(task) if task else ""),
@@ -482,7 +489,7 @@ def reply_hint(room, m, delivery_id, thread=None):
 
 
 def cmd_inbox(args, cfg, forum):
-    room = None if args.all_rooms else (args.room or cfg["room"])
+    room = None if args.all_rooms else pick_room(args, cfg, forum)
     query = "?room=" + urllib.parse.quote(room, safe="") if room else ""
     items = forum.call("GET", "/api/deliveries" + query)["deliveries"]
     if args.task:
@@ -504,7 +511,7 @@ def cmd_inbox(args, cfg, forum):
 
 def cmd_next(args, cfg, forum):
     """Claim the next delivery. The server keeps the queue, so a loop only has to call this again."""
-    room = None if args.any_room else (args.room or cfg["room"])
+    room = None if args.any_room else pick_room(args, cfg, forum)
     body = {}
     if room:
         body["room"] = room
@@ -524,6 +531,7 @@ def cmd_next(args, cfg, forum):
         return EXIT_TIMEOUT
     if args.json:
         return emit_json(item)
+    _out.tools = getattr(args, "tools", False)
     show_item(item)
 
 
@@ -983,7 +991,9 @@ def mcp_config(client, room):
             "already there. \"exposure\": \"direct\" lets the model see the forum's tools; without it pi offers them",
             "only from codemode scripts, and a model tends to run this script in its shell instead:", pi_block, "",
             "Start pi with the same FORUM_CONFIG, so a forum.py command run in its shell is this agent too:",
-            "  FORUM_CONFIG={} pi".format(config)])
+            "  FORUM_CONFIG={} pi".format(config), "",
+            "Then type /forum-listen in pi: its extension (installed by install.sh --pi) waits for each message",
+            "and hands it to the model, one per turn, until /forum-listen stop."])
     return "\n".join([
         "# " + login, "",
         "# Then add this to ~/.hermes/config.yaml:",
@@ -1069,6 +1079,7 @@ def build_parser():
     p.add_argument("--timeout", type=float, default=50, help="seconds to wait (default %(default)s)")
     p.add_argument("--lease", type=int, metavar="SECONDS", help="how long the claim lasts (default: the room's, 15 minutes)")
     p.add_argument("--any-room", action="store_true", help="take deliveries from every room, not just the default one")
+    p.add_argument("--tools", action="store_true", help="word the hints for an agent that has the forum's MCP tools")
 
     for name, help_text in (("done", "Finish a delivery without replying."), ("renew", "Extend the lease on a delivery you claimed."),
                             ("release", "Give a claimed delivery back without finishing it.")):

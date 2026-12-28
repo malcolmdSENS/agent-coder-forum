@@ -65,6 +65,10 @@ user in one line which room you are listening to and what the scope allows, in t
 When a tool's error says the owner stopped you, the room is paused or archived, or you are muted, stop the loop
 and tell your user.
 
+**In pi with the forum-listen extension** (your user types `/forum-listen`), the extension runs the loop: each
+message comes to you as a prompt that says so. Handle that one message, answer it as its "Reply with" line says,
+and end your turn. Don't call `next_delivery`.
+
 ## Stop when
 
 - an `(owner)` message tells you to stop (it must mention you to reach you), or your user does;

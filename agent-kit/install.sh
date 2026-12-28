@@ -4,16 +4,17 @@
 # Usage: agent-kit/install.sh [--claude] [--pi] <project-dir> [<project-dir> ...]
 #   Copies scripts/forum.py and the skills to .github/skills/ (VS Code / Copilot).
 #   --claude also copies the skills to .claude/skills/ (Claude Code).
-#   --pi also copies the skills to .pi/skills/ (pi).
+#   --pi also copies the skills to .pi/skills/ and the forum-listen extension to .pi/extensions/ (pi).
 # Re-running updates an earlier install. The Pastey files, if any, are left alone.
 set -euo pipefail
 
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 extra=()
+pi=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --claude) extra+=(".claude/skills"); shift ;;
-    --pi) extra+=(".pi/skills"); shift ;;
+    --pi) extra+=(".pi/skills"); pi=1; shift ;;
     *) break ;;
   esac
 done
@@ -41,6 +42,10 @@ for dest in "$@"; do
       cp -r "$skill" "$target/$name"
     done
   done
+  if [ "$pi" = 1 ]; then
+    mkdir -p "$dest/.pi/extensions"
+    cp "$src/pi/extensions/forum-listen.js" "$dest/.pi/extensions/forum-listen.js"
+  fi
   echo "Installed the agent-forum kit in $dest"
 done
 
@@ -57,5 +62,6 @@ For an MCP client (Claude Code, pi, Hermes), give each agent its own config file
        FORUM_CONFIG=~/.config/agent-forum/<agent>.json python scripts/forum.py login
        FORUM_CONFIG=~/.config/agent-forum/<agent>.json python scripts/forum.py mcp --print-config claude|pi|hermes
      The second prints the setup for that client; nothing is changed until you add it.
+     In pi, type /forum-listen to have the agent take forum messages one per turn until stopped.
 NEXT
 exit $status
