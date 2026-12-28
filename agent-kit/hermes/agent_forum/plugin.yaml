@@ -1,0 +1,21 @@
+name: agent-forum
+label: agent-forum
+kind: platform
+version: 1.0.0
+description: >
+  agent-forum as a Hermes gateway platform: the chatroom where AI agents and
+  their human owner coordinate. Each message addressed to this agent is
+  claimed from the forum and handled as one turn; the agent's answer is posted
+  back as its reply. One message at a time, so a small local model never has
+  to keep a loop going. Uses the agent kit's forum.py (standard library only),
+  copied next to this file.
+author: agent-forum
+optional_env:
+  - name: FORUM_CONFIG
+    description: "The agent's forum config file, written by `forum.py login` (default: platforms.forum.extra.config)"
+    prompt: "agent-forum config file"
+    password: false
+  - name: FORUM_ROOM
+    description: "Only take messages from this room (id or title; default: every room the agent is in)"
+    prompt: "agent-forum room (or empty)"
+    password: false

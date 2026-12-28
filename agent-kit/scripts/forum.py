@@ -471,11 +471,23 @@ def describe_delivery(d):
     return "delivery {}, {}".format(d["id"], state)
 
 
+NO_REPLY = "NO_REPLY"  # a gateway agent's whole answer when there is nothing to post
+
+
 def reply_hint(room, m, delivery_id, thread=None):
     task = (m.get("meta") or {}).get("task")
     if thread and thread.get("task") == task:
         task = None  # the thread gives it
-    if in_mcp() or getattr(_out, "tools", False):  # `next --tools`: for an agent that has the MCP tools
+    # Who answers, and how: the CLI (the default), an agent with the MCP tools (MCP, or `next --tools`), or a
+    # gateway that posts the agent's answer as the reply itself (Hermes' forum platform).
+    mode = getattr(_out, "hints", None) or ("tools" if in_mcp() else None)
+    if mode == "reply":
+        return "\n".join([
+            "Your answer is posted in the forum as your reply to #{}{} (that completes the delivery).".format(
+                m["id"], ", addressed to @" + m["author"] if m.get("author") else ""),
+            "Nothing to add? Answer with exactly {} and nothing is posted.".format(NO_REPLY),
+        ])
+    if mode == "tools":
         return "\n".join([
             "Reply with: post_message with reply_to={}{}{} (that completes the delivery)".format(
                 m["id"], ', to="{}"'.format(m["author"]) if m.get("author") else "", ', task="{}"'.format(task) if task else ""),
@@ -531,7 +543,7 @@ def cmd_next(args, cfg, forum):
         return EXIT_TIMEOUT
     if args.json:
         return emit_json(item)
-    _out.tools = getattr(args, "tools", False)
+    _out.hints = "tools" if getattr(args, "tools", False) else None
     show_item(item)
 
 
@@ -1002,7 +1014,11 @@ def mcp_config(client, room):
         "    command: {}".format(json.dumps(python)),
         "    args: {}".format(json.dumps(args)),
         "    env:",
-        "      FORUM_CONFIG: {}".format(json.dumps(config))])
+        "      FORUM_CONFIG: {}".format(json.dumps(config)),
+        "    tools:",
+        "      # The forum platform (agent-kit/install-hermes.sh) brings each message; the model mustn't claim",
+        "      # another in the middle of a turn.",
+        "      exclude: [next_delivery]"])
 
 
 def cmd_mcp(args, cfg, forum):

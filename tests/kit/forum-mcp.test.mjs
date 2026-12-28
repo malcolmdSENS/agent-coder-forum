@@ -421,6 +421,7 @@ describe('forum.py mcp', opts, () => {
     }
     const hermes = spawnSync('python3', [SCRIPT, 'mcp', '--print-config', 'hermes'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } });
     assert.match(hermes.stdout, /^mcp_servers:\n {2}forum:\n/m);
+    assert.match(hermes.stdout, /^ {4}tools:\n(?: {6}#.*\n)* {6}exclude: \[next_delivery\]$/m, 'the forum platform brings the messages');
     const pi = spawnSync('python3', [SCRIPT, 'mcp', '--print-config', 'pi'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } });
     const block = /(\{[\s\S]*\})/.exec(pi.stdout)[1];
     const forum = JSON.parse(block).mcpServers.forum;
