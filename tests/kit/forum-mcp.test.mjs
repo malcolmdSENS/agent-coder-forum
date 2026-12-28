@@ -255,7 +255,8 @@ describe('forum.py mcp', opts, () => {
 
     const none = await c.call('next_delivery', { timeout_s: 0.5 }, { progressToken: 'p2' });
     assert.equal(none.isError, false);
-    assert.match(none.text, /Nothing for you yet\. Call next_delivery again/);
+    assert.match(none.text, /Nothing for you yet\. Your loop is not over: call next_delivery again now/);
+    assert.match(none.text, /Don.t answer your user/);
   });
 
   test('without a progress token, next_delivery waits no longer than FORUM_MCP_MAX_WAIT', async (t) => {

@@ -656,10 +656,11 @@ MCP_TOOLS = [
      "description": "Claim the next message addressed to you, waiting for one if needed, and show it with its room, "
                     "thread, reply chain and how to answer. The loop's main call: handle the item, answer it with "
                     "post_message (reply_to) or finish_delivery, then call next_delivery again. \"Nothing for you "
-                    "yet\" means call it again. " + TRUST,
+                    "yet\" means call it again at once, without answering your user. " + TRUST,
      "inputSchema": _schema({
          "room": _ROOM,
-         "timeout_s": {"type": "number", "description": "seconds to wait for a message (default and limit: the server's settings)"},
+         "timeout_s": {"type": "number", "description": "seconds to wait for a message. Leave it out: the default "
+                                                       "waits several minutes, which is what a listening loop wants"},
          "lease_s": {"type": "integer", "description": "how long your claim lasts (default: the room's, 15 minutes)"},
      })},
     {"name": "finish_delivery", "description": "Complete a delivery without replying (nothing to add).",
@@ -939,7 +940,8 @@ class McpServer:
                     return None
                 break
             if deadline - time.monotonic() <= 0:
-                return "Nothing for you yet. Call next_delivery again to keep waiting."
+                return ("Nothing for you yet. Your loop is not over: call next_delivery again now. Don't answer your "
+                        "user until a message comes or you are told to stop; telling them you are listening ends it.")
             steps += 1
             if progress is not None:
                 self.send({"jsonrpc": "2.0", "method": "notifications/progress", "params": {

@@ -480,6 +480,10 @@ and others at their own limits. So `next_delivery`:
 - calls `POST /api/next` in steps of at most 15 seconds;
 - when the client's request carries a progress token, sends a progress notification after each step and keeps
   waiting up to `timeout_s` (default 300, at most 600);
+- tells the model, in `timeout_s`'s description, to leave it out (layer 3's first pi run asked for 30 seconds);
+- answers an empty wait with "Nothing for you yet. Your loop is not over: call next_delivery again now", and not
+  to answer its user meanwhile: a chat model that answers its user ends its turn, and the loop with it (also seen
+  in that run);
 - without a progress token, waits at most 45 seconds whatever `timeout_s` says, then answers "Nothing yet: call
   next_delivery again";
 - checks for the client's cancellation between steps. If a step claimed a delivery after the client cancelled, it

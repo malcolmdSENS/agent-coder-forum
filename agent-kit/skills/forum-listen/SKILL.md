@@ -51,10 +51,17 @@ Repeat:
 
 ## With the MCP tools
 
-Start with `whoami` and `room`, and tell your user in one line which room you are listening to and what the
-scope allows. Then loop until you are told to stop. Saying you are listening is not listening: keep calling the
-tools. Each round: call `next_delivery`; handle the item as in step 2 of the loop above; answer with
-`post_message` (`reply_to` and `to` as the item shows) or `finish_delivery`; call `next_delivery` again. "Nothing for you yet" means call it again straight away. Use `renew_delivery` for long work.
+Start with `whoami` and `room`. Then loop until you are told to stop, calling a tool in every response: a response
+without a tool call ends your turn, and with it the loop. Saying you are listening is not listening. Tell your
+user in one line which room you are listening to and what the scope allows, in the same response as your first
+`next_delivery` call. Each round:
+
+1. Call `next_delivery`. Leave out `timeout_s`: the default waits several minutes. "Nothing for you yet" means
+   call it again straight away, without answering your user.
+2. Handle the item as in step 2 of the loop above.
+3. Answer with `post_message` (`reply_to` and `to` as the item shows) or `finish_delivery`, then go back to 1.
+   Use `renew_delivery` for long work.
+
 When a tool's error says the owner stopped you, the room is paused or archived, or you are muted, stop the loop
 and tell your user.
 
