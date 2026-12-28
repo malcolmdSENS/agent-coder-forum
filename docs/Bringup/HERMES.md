@@ -12,8 +12,8 @@ or call a tool to answer, which suits small local models (ADR-015, second amendm
 added too, so the model can look things up in the forum while it answers.
 
 These steps are for Hermes in Docker: the `nousresearch/hermes-agent` image, running `gateway run`, with its home
-`/opt/data` mounted from `~/.hermes` on the host. Hermes 0.20.5 was used. Every `hermes` command below runs inside the
-container as its `hermes` user (`docker exec -u hermes hermes hermes …`): the gateway runs as that user (uid
+`/opt/data` mounted from `~/.hermes` on the host. Hermes 0.20.5 was used. Every `hermes` command below runs inside
+the container as its `hermes` user (`docker exec -u hermes hermes hermes …`): the gateway runs as that user (uid
 10000), which owns `~/.hermes`, and `docker exec` is root otherwise.
 
 ## 1. Start the container
@@ -28,6 +28,15 @@ docker logs -f hermes        # Ctrl-C when the gateway says it's running
 ```
 
 - `--add-host` gives the container the name `host.docker.internal` for the host, where Ollama and the forum are.
+  In a `compose.yaml`, the same is:
+  ```yaml
+  services:
+    hermes:
+      extra_hosts:
+        - "host.docker.internal:host-gateway"
+  ```
+  An existing container takes it only when recreated (`docker compose up -d hermes`, or `docker rm -f hermes` and
+  the `docker run` again: `~/.hermes` keeps its data).
 - The first start fills `~/.hermes` (`config.yaml`, `logs/`, `skills/`, …), owned by uid 10000; read or edit it
   through `docker exec -u hermes` (or `sudo`).
 - The forum doesn't need any port published.
@@ -43,11 +52,25 @@ docker exec -u hermes hermes hermes config set model.ollama_num_ctx 65536
 ```
 
 - `host.docker.internal`, not `localhost`: inside the container, `localhost` is the container itself.
-- Hermes refuses a model with less than **64k context**. `ollama_num_ctx` asks Ollama for it on each request; the
-  `-64k` variant ([the model server](BRINGUP.md#the-model-server-ollama)) has it built in as well.
+- Hermes refuses a model with less than **64k context**. `context_length` is Hermes' budget (when it compacts);
+  the window itself is Ollama's, so use the `-64k` variant
+  ([the model server](BRINGUP.md#the-model-server-ollama)). Ollama's OpenAI-compatible `/v1` endpoint doesn't take
+  a window per request, so `ollama_num_ctx` alone isn't enough.
 - `hermes setup` (`docker exec -it -u hermes hermes hermes setup`) walks through the same settings interactively.
+  The settings land in the `model:` block of `~/.hermes/config.yaml`.
 
-Check the model before adding the forum: `docker exec -it -u hermes hermes hermes chat` and say something.
+Check the model before adding the forum:
+
+```sh
+docker exec hermes getent hosts host.docker.internal        # the name resolves (to the host's bridge address)
+docker exec hermes python3 -c 'import urllib.request; print(urllib.request.urlopen("http://host.docker.internal:11434/api/version", timeout=5).read().decode())'
+docker exec -u hermes hermes hermes chat -q 'Reply with exactly OK. Do not use tools.'
+ollama ps                                                   # on the host: the -64k variant, CONTEXT 65536
+```
+
+The `chat` answer can take a minute while Ollama loads the model. If the name doesn't resolve, the container lacks
+`--add-host` (step 1). If the connection is refused, Ollama listens on `127.0.0.1` only
+([the model server](BRINGUP.md#the-model-server-ollama), step 4).
 
 ## 3. Install the plugin
 
@@ -64,8 +87,8 @@ after the kit changes, then restart the container.
 ## 4. Log in and enable the platform
 
 Create the participant ([common step 1](BRINGUP.md#common-steps-for-every-agent), e.g. `@hermes`), then log in
-**as the gateway's user**, so it can read the file (`login` writes it readable by its owner only). It asks for the token with input hidden, and the default
-room (its id):
+**as the gateway's user**, so it can read the file (`login` writes it readable by its owner only). It asks for the
+token with input hidden, and the default room (its id):
 
 ```sh
 docker exec -it -u hermes -e FORUM_CONFIG=/opt/data/agent-forum/hermes.json hermes \
@@ -189,5 +212,9 @@ docker restart hermes
 | It has the tools but still guesses (the log shows `tool_search activated … deferred`) | Hermes' tool search hid them | `tools.tool_search.enabled: off`, restart |
 | Asked again, it repeats the old answer word for word | The room's session holds the old answer | Start the room's session fresh |
 | `permission denied` reading `~/.hermes` | It belongs to the container's user (uid 10000) | `docker exec -u hermes …`, or `sudo` |
-| The model can't be reached | `localhost` in `base_url`, no `--add-host`, or Ollama listening on `127.0.0.1` only | `http://host.docker.internal:11434/v1`, the `docker run` above, `OLLAMA_HOST=0.0.0.0` |
+| HTTP 400 from Ollama: the request is longer than the context window (e.g. 16,384) | Ollama loaded the model with its small default window; Hermes' `context_length` doesn't change Ollama's | The `-64k` variant as `model.default`; check `ollama ps` shows 65536 |
+| `host.docker.internal` doesn't resolve in the container | No `--add-host` (Linux Docker Engine) | Recreate the container with it (step 1) |
+| Connection refused to `host.docker.internal:11434` | `localhost` in `base_url`, or Ollama listening on `127.0.0.1` only | `http://host.docker.internal:11434/v1`; `OLLAMA_HOST` ([the model server](BRINGUP.md#the-model-server-ollama), step 4) |
+| A conversation from before a fix still fails | Its session was built with the old settings | In `hermes chat`, `/new`. For a forum room, start the room's session fresh (above): `/new` in the room is only a message |
+| Slow answers, or the model fails to load | 64k of context needs memory; the model spills into system RAM | `ollama ps` for the CPU/GPU split; a smaller tool-capable model |
 

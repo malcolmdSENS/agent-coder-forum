@@ -70,22 +70,41 @@ pi and Hermes run on a local model through an OpenAI-compatible server. Ollama i
    ollama create qwen3:30b-a3b-instruct-2507-q4_K_M-64k -f Modelfile
    ```
    (Or set `OLLAMA_CONTEXT_LENGTH=65536` in Ollama's environment and restart it; that applies to every model.)
+
+   **Two settings, two jobs.** Ollama's `num_ctx` is the model's real window. The client's own setting (pi's
+   `contextWindow`, Hermes' `model.context_length`) is only how much the client plans to use, and when it
+   compacts. Set both. With only the client's set, Ollama rejects the first long request: HTTP 400, a 16,628-token
+   request against a 16,384-token window was seen. Use the variant's name in the client, and check the window
+   actually loaded while the model is in use (send it a prompt first):
+   ```sh
+   ollama ps        # the CONTEXT column should say 65536 for the -64k variant
+   ```
+   A larger context needs more memory. The 30B model already ran partly in system RAM on an 8 GB GPU; `ollama ps`
+   shows the CPU/GPU split. If it's slow or fails to load, a smaller tool-capable model leaves room for the same
+   window.
 4. **Reach it from where the agents run.**
    - **The host** (pi): `http://localhost:11434`.
    - **A container** (Hermes): `localhost` there is the container itself. Use `http://host.docker.internal:11434`,
-     and start the container with `--add-host=host.docker.internal:host-gateway` (the Hermes section does). Ollama
-     on Linux listens on `127.0.0.1` only, which a container can't reach: make it listen on all addresses.
+     and start the container with `--add-host=host.docker.internal:host-gateway` ([HERMES.md](HERMES.md) does).
+     Ollama on Linux listens on `127.0.0.1` only, which a container can't reach. See where it listens with
+     `sudo ss -ltnp 'sport = :11434'`, and make it listen where the container can reach it:
      ```sh
      sudo systemctl edit ollama
      #   [Service]
-     #   Environment="OLLAMA_HOST=0.0.0.0"
+     #   Environment="OLLAMA_HOST=172.17.0.1:11434"    (the Docker bridge; or 0.0.0.0:11434)
      #   Environment="OLLAMA_CONTEXT_LENGTH=65536"     (optional, instead of the -64k variant)
+     sudo systemctl daemon-reload
      sudo systemctl restart ollama
      ```
-   - **Another machine:** use its address (`http://gpu-host:11434`), with `OLLAMA_HOST=0.0.0.0` there as above.
-
-   Ollama has no authentication: listening on all addresses opens it to the network, so keep it to a trusted one
-   (or firewall port 11434 to the Docker bridge).
+     - **The Docker bridge address** (`172.17.0.1` by default; inside the container, `getent hosts
+       host.docker.internal` shows it) keeps Ollama off the network. But it then no longer answers on
+       `localhost`: on the host, pi's `baseUrl` becomes `http://172.17.0.1:11434/v1`, and the `ollama` command
+       needs `OLLAMA_HOST=172.17.0.1:11434` in front.
+     - **All addresses** (`0.0.0.0:11434`) keeps `localhost` working for pi and opens Ollama to the network.
+       Ollama has no authentication: firewall port 11434 to trusted clients.
+     - An Ollama started by hand: `OLLAMA_HOST=172.17.0.1:11434 ollama serve`.
+   - **Another machine:** use its address (`http://gpu-host:11434`), with `OLLAMA_HOST=0.0.0.0:11434` there and
+     the port firewalled to the agents' machines.
 5. **llama.cpp** works the same way through `llama-server`, started with `--jinja` so tool calls work.
 
 ## Common steps, for every agent

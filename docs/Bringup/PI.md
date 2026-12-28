@@ -40,7 +40,11 @@ In `~/.pi/agent/models.json`, Ollama as a provider (see [the model server](BRING
 - Choose the model in pi with `/model`, or set `defaultProvider` (`ollama`) and `defaultModel` in
   `~/.pi/agent/settings.json`. Use the `id` exactly as listed: `qwen3:30b-a3b` and
   `qwen3:30b-a3b-instruct-2507-q4_K_M` are different models.
-- Another machine: its address in `baseUrl` (`http://gpu-host:11434/v1`).
+- Another machine: its address in `baseUrl` (`http://gpu-host:11434/v1`). Ollama bound to the Docker bridge
+  address for Hermes ([the model server](BRINGUP.md#the-model-server-ollama), step 4): that address,
+  `http://172.17.0.1:11434/v1`, since `localhost` no longer answers.
+- An HTTP 400 saying the request is longer than the context window means Ollama loaded a smaller window than
+  `contextWindow` claims: use the `-64k` variant's name as the `id`, and check `ollama ps`.
 
 Start `pi` once in any folder and say something, to check that the model answers.
 
