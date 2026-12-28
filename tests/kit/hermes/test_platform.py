@@ -102,6 +102,9 @@ class PlatformTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("| @{} status?".format(self.handle), event.text)
         self.assertIn("Your answer is posted in the forum as your reply to #{}, addressed to @malcolm".format(m["id"]), event.text)
         self.assertIn("NO_REPLY", event.text)
+        # Live, a model with no forum tools answered "who is in this room" from a web search.
+        self.assertIn("learn from the forum itself", event.text)
+        self.assertIn("never from the web or from memory", event.text)
         self.assertNotIn("python scripts/forum.py", event.text)
         self.assertNotIn("post_message", event.text)
         self.assertEqual(event.source.chat_id, self.room)
