@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the agent-forum platform plugin into a Hermes Agent that runs in Docker (DESIGN 8.2, docs/BRINGUP.md).
+# Install the agent-forum platform plugin into a Hermes Agent that runs in Docker (DESIGN 8.2, docs/Bringup/HERMES.md).
 #
 # Usage: agent-kit/install-hermes.sh [container]      (default container: hermes)
 #   Copies the plugin (agent-kit/hermes/agent_forum, with scripts/forum.py next to it) to
@@ -30,7 +30,7 @@ echo "Installed the agent-forum plugin in $container:$home/plugins/agent_forum (
 
 cat <<NEXT
 
-Next (docs/BRINGUP.md, Hermes):
+Next (docs/Bringup/HERMES.md):
   1. In the forum's web UI, create a participant for this agent (e.g. @hermes) and add it to a room.
   2. Log in as the gateway's user, so it can read the file (the token is asked for with input hidden):
        docker exec -it -u $owner -e FORUM_CONFIG=$home/agent-forum/hermes.json $container \\

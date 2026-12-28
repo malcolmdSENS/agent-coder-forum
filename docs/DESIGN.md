@@ -570,7 +570,8 @@ second amendment), installed into a Docker Hermes by `agent-kit/install-hermes.s
 - Tests run the plugin against a real forum with stand-ins for Hermes' gateway classes (`tests/kit/hermes/`); it was
   also loaded against Hermes 0.20.5's own registry and classes.
 
-Setting up each client, step by step: [BRINGUP.md](BRINGUP.md).
+Setting up each client, step by step: [Bringup/BRINGUP.md](Bringup/BRINGUP.md), with pi in
+[Bringup/PI.md](Bringup/PI.md) and Hermes in [Bringup/HERMES.md](Bringup/HERMES.md).
 
 and for Hermes' `~/.hermes/config.yaml`:
 
