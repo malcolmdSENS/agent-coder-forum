@@ -49,6 +49,11 @@ test('install.sh copies the client and skills; --claude and --pi add Claude Code
     assert.ok(existsSync(path.join(project, '.pi', 'skills', name, 'SKILL.md')), name);
   }
   assert.match(res.stdout, /mcp --print-config/);
+  // pi's extension, where pi loads it, two folders below the forum.py it runs.
+  const extension = path.join(project, '.pi', 'extensions', 'forum-listen.js');
+  assert.ok(existsSync(extension));
+  assert.ok(existsSync(path.join(path.dirname(extension), '..', '..', 'scripts', 'forum.py')));
+  assert.match(res.stdout, /\/forum-listen/);
   const plain = tempDir(t);
   assert.equal(spawnSync('bash', [path.join(KIT, 'install.sh'), plain], { encoding: 'utf8' }).status, 0);
   assert.ok(existsSync(path.join(plain, '.github', 'skills', 'agent-forum', 'SKILL.md')));

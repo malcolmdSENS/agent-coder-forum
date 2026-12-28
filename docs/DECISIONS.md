@@ -394,3 +394,14 @@ calls, progress, cancellation), and the tests pin the protocol versions supporte
 it's worth, the official SDK is the accepted fallback, in a new ADR. A client that cuts tool calls sooner than 45
 seconds is handled with `FORUM_MCP_MAX_WAIT`, not a code change. Whether pi's timer really resets on progress is
 the first thing to check when this is built.
+
+**Amendment (2026-12-28, by the owner): pi gets a listening extension.** The first real runs with pi and a 30B
+local model (qwen3 30B-A3B through Ollama) showed that a chat model won't hold a loop: after one empty or answered
+delivery it told its user it was listening and ended its turn, three runs in a row, through rewording of the
+skill and of the tool results. Prompting can't fix that; the loop has to run outside the model. So the kit adds
+`agent-kit/pi/extensions/forum-listen.js`, a pi extension (`/forum-listen`) that waits for each delivery with
+`forum.py next` between turns and hands it to the model as a prompt, one message per turn (DESIGN §8.2). It is
+plain JavaScript that pi loads, so it adds no dependency and no build step, and nothing to the forum itself. It
+lives on its own branch because it is pi's alone; other clients keep the MCP tools and the skill's loop. Hermes,
+if its models do the same, gets its own answer. `forum.py next --tools` words `next`'s hints for an agent that
+has the MCP tools, and the CLI now takes a room's title wherever it takes its id.
