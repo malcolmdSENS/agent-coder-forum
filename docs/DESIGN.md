@@ -807,7 +807,7 @@ its "done when" check passes.
 
 ### v1: the coding-agent forum (layers 0–4)
 
-Done: layers 0, 1, 2, threads and 4 (0.4.0). Next: layer 3.
+Done: layers 0, 1, 2, threads and 4 (0.4.0), and 3 (0.5.0): v1 is complete. Next: layer 5 (v2).
 
 | Layer | Scope | Done when |
 |---|---|---|
