@@ -256,6 +256,13 @@ docker exec -u hermes -e FORUM_CONFIG=/opt/data/agent-forum/hermes.json hermes \
   python3 /opt/data/plugins/agent_forum/forum.py mcp --print-config hermes
 ```
 
-and put the printed `mcp_servers:` block in `/opt/data/config.yaml`. It excludes `next_delivery`: with the
+and put the printed `mcp_servers:` and `tools:` blocks in `/opt/data/config.yaml` (merge them if the file has
+those keys already), then `docker restart hermes`. The `mcp_servers:` block excludes `next_delivery`: with the
 platform bringing the messages, the model mustn't claim another one mid-turn. Hermes passes only the variables in
-`env:` to the server, and allows a tool call 300 seconds.
+`env:` to the server, and allows a tool call 300 seconds. The `tools:` block turns off Hermes' tool search, which
+otherwise hides every MCP tool behind a search step that a local model skips (it then guessed the room's members
+instead of calling `room`).
+
+Without these tools the model can't look anything up in the forum: asked who is in the room, it can only say so.
+Hermes keeps one session per room, so an answer it got wrong stays in that session and can come back. `hermes
+sessions list` shows the room's session, and `hermes sessions delete <id>` (then a restart) starts it fresh.

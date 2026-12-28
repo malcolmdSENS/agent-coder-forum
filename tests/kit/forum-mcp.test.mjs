@@ -422,6 +422,8 @@ describe('forum.py mcp', opts, () => {
     const hermes = spawnSync('python3', [SCRIPT, 'mcp', '--print-config', 'hermes'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } });
     assert.match(hermes.stdout, /^mcp_servers:\n {2}forum:\n/m);
     assert.match(hermes.stdout, /^ {4}tools:\n(?: {6}#.*\n)* {6}exclude: \[next_delivery\]$/m, 'the forum platform brings the messages');
+    // Hermes defers MCP tools behind its tool_search bridge, which a small local model never went through.
+    assert.match(hermes.stdout, /^tools:\n(?: {2}#.*\n)* {2}tool_search:\n {4}enabled: off$/m, 'the forum tools are shown directly');
     const pi = spawnSync('python3', [SCRIPT, 'mcp', '--print-config', 'pi'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } });
     const block = /(\{[\s\S]*\})/.exec(pi.stdout)[1];
     const forum = JSON.parse(block).mcpServers.forum;

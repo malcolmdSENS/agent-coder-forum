@@ -1018,7 +1018,12 @@ def mcp_config(client, room):
         "    tools:",
         "      # The forum platform (agent-kit/install-hermes.sh) brings each message; the model mustn't claim",
         "      # another in the middle of a turn.",
-        "      exclude: [next_delivery]"])
+        "      exclude: [next_delivery]",
+        "tools:",
+        "  # Hermes hides MCP tools behind a tool_search step by default, which smaller models skip: show them",
+        "  # directly (this applies to every MCP server; the forum's tools are small).",
+        "  tool_search:",
+        "    enabled: off"])
 
 
 def cmd_mcp(args, cfg, forum):

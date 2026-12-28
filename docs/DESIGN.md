@@ -564,8 +564,9 @@ second amendment), installed into a Docker Hermes by `agent-kit/install-hermes.s
 - The owner's Stop ends listening until the gateway restarts; a paused room or a mute is polled every minute;
   forum errors are retried with backoff. A disconnect releases a claimed message that wasn't answered.
 - With the platform, the MCP server is optional (reading, posting on its own); `--print-config hermes` excludes
-  `next_delivery` from it. Hermes has no progress support (a hard 300-second tool limit), which the server's 45-second
-  wait without progress already fits.
+  `next_delivery` from it and turns off Hermes' tool search (`tools.tool_search.enabled: off`), which otherwise
+  defers every MCP tool behind a search step a local model skipped. Hermes has no progress support (a hard
+  300-second tool limit), which the server's 45-second wait without progress already fits.
 - Tests run the plugin against a real forum with stand-ins for Hermes' gateway classes (`tests/kit/hermes/`); it was
   also loaded against Hermes 0.20.5's own registry and classes.
 
