@@ -258,6 +258,17 @@ def need_room(args, cfg):
     return room
 
 
+def room_id(rooms, name):
+    """The id of the room called `name` among `rooms`: its id, else the room whose title it is (case ignored)."""
+    if any(r["id"] == name for r in rooms):
+        return name
+    titled = [r["id"] for r in rooms if r["title"].strip().casefold() == name.strip().casefold()]
+    if len(titled) > 1:
+        raise Failure('More than one of your rooms is titled "{}": name it by id ({}).'.format(
+            name, ", ".join(titled)), EXIT_USAGE)
+    return titled[0] if titled else name
+
+
 def meta_filters(args):
     meta = {}
     for item in getattr(args, "meta", None) or []:
@@ -289,6 +300,7 @@ def cmd_login(args, cfg):
     rooms = [r["id"] for r in me.get("rooms", [])]
     default = config.get("room") or (rooms[0] if len(rooms) == 1 else "")
     room = input("Default room ({}) [{}]: ".format(", ".join(rooms) or "none yet", default)).strip() or default
+    room = room_id(me.get("rooms", []), room) if room else room  # a title typed here saves the room's id
     os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
     fd = os.open(CONFIG_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -484,10 +496,9 @@ def cmd_inbox(args, cfg, forum):
     for i in items:
         say("[{}, room {}]".format(describe_delivery(i["delivery"]), i["delivery"]["room"]))
         say(format_message(i["message"]))
-    if in_mcp():
-        say("Answer one with post_message with reply_to=<message id> (that completes it), or finish_delivery with "
-            "id=<delivery id> if there is nothing to say.")
-    else:
+        if in_mcp():  # the exact call for each, so a model doesn't mix up the delivery and message ids
+            say(reply_hint(i["delivery"]["room"], i["message"], i["delivery"]["id"]))
+    if not in_mcp():
         say("Answer one with `send --reply-to <message id>` (that completes it), or `done <delivery id>` if there is nothing to say.")
 
 
@@ -845,19 +856,10 @@ class McpServer:
     def room(self, args):
         """The room argument, or the default room. A model often names a room by the title it saw, so a name that
         is none of your rooms' ids but is one's title (case ignored) means that room."""
-        name = text_arg(args, "room")
+        name = text_arg(args, "room") or self.cfg["room"]
         if not name:
-            return self.cfg["room"]
-        rooms = self.forum.call("GET", "/api/rooms")["rooms"]
-        if any(r["id"] == name for r in rooms):
-            return name
-        titled = [r["id"] for r in rooms if r["title"].strip().casefold() == name.strip().casefold()]
-        if len(titled) == 1:
-            return titled[0]
-        if titled:
-            raise Failure('More than one of your rooms is titled "{}": name it by id ({}).'.format(
-                name, ", ".join(titled)), EXIT_USAGE)
-        return name
+            return None
+        return room_id(self.forum.call("GET", "/api/rooms")["rooms"], name)
 
     def run(self, command, drop="last", hint=None, **fields):
         fields.setdefault("json", False)
@@ -900,7 +902,7 @@ class McpServer:
                         subject=text_arg(args, "subject"), topic=text_arg(args, "topic"), meta=None)
 
     def t_inbox(self, args, *_):
-        return self.run(cmd_inbox, room=self.room(args) if text_arg(args, "room") else None, all_rooms=args.get("all_rooms") is True, task=None)
+        return self.run(cmd_inbox, room=None if args.get("all_rooms") is True else self.room(args), all_rooms=args.get("all_rooms") is True, task=None)
 
     def t_delivery(self, action):
         def run(args, *_):

@@ -162,6 +162,25 @@ describe('forum.py mcp', opts, () => {
     const missing = await c.call('room', { room: 'Nowhere' });
     assert.equal(missing.isError, true);
     assert.match(missing.text, /no room "Nowhere"/i);
+    // A default room saved as its title (FORUM_ROOM, the config or --room) works the same.
+    const d = start(fw, { env: { FORUM_ROOM: 'Shared Controls' } });
+    await d.initialize();
+    await d.call('post_message', { body: 'hello by default title' });
+    assert.equal((await owner.get('/api/rooms/sc/messages')).body.messages.at(-1).body, 'hello by default title');
+  });
+
+  test('inbox shows, for each item, the reply with its real message id, not the delivery id', async (t) => {
+    const { start, fw, owner } = await setup(t);
+    await owner.post('/api/rooms/sc/messages', { body: 'for nobody in particular' });
+    await owner.post('/api/rooms/sc/messages', { body: 'nor this' });
+    const posted = (await owner.post('/api/rooms/sc/messages', { body: '@firmware hello?' })).body.message;
+    const c = start(fw);
+    await c.initialize();
+    const text = (await c.call('inbox')).text;
+    const delivery = /\[delivery (\d+)/.exec(text)[1];
+    assert.notEqual(delivery, String(posted.id), 'ids differ, or the test proves nothing');
+    assert.match(text, new RegExp(`post_message with reply_to=${posted.id}, to="${posted.author}"`));
+    assert.match(text, new RegExp(`finish_delivery with id=${delivery}`));
   });
 
   test('post_message and read_messages: mentions, meta, replies, threads, and bodies that cannot fake a header', async (t) => {

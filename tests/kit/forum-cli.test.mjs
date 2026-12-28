@@ -268,6 +268,16 @@ describe('forum.py', opts, () => {
     assert.match(who.stdout, /You are @frontend/);
   });
 
+  test('login saves the room\'s id when its title is typed', async (t) => {
+    const { url, fe, home, owner } = await setup(t);
+    assert.equal((await owner.patch('/api/rooms/sc', { title: 'Shared Controls' })).status, 200);
+    const env = { HOME: home };
+    const res = await run(['login'], { cwd: home, env, input: `${url}\n${fe.token}\nshared controls\n` });
+    assert.equal(res.code, 0, res.stderr);
+    const file = path.join(home, '.config', 'agent-forum', 'config.json');
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).room, 'sc');
+  });
+
   test('send appends to LOG.md only when the project keeps one', async (t) => {
     const { asFe, home } = await setup(t);
     await asFe(['send', '--body', 'no log here']);
