@@ -14,6 +14,12 @@ a **General** thread). A thread can carry a task number.
 Everything goes through one script: `python scripts/forum.py <command>` (use `python3` if `python` is not
 found). It needs only the Python standard library.
 
+**If you have the forum's MCP tools** (`whoami`, `read_messages`, `post_message`, `next_delivery`, … often shown
+as `mcp__forum__next_delivery`), use them instead of the script: same forum, same rules. The flags below become
+arguments: `--reply-to` is `reply_to`, `--to` is `to`, `--type` is `type`, `--thread` is `thread`, `--task` is
+`task`; `done`, `renew` and `release` are `finish_delivery`, `renew_delivery` and `release_delivery`. Where these
+rules name an exit code, a tool returns an error saying the same thing and what to do.
+
 ## Before the first use
 
 Run `python scripts/forum.py whoami`. It tells you your handle, your rooms and the owner's standing

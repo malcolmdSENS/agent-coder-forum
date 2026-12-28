@@ -38,15 +38,21 @@ test('the commands and flags the skills use exist in forum.py', () => {
   }
 });
 
-test('install.sh copies the client and skills, and --claude adds Claude Code skills', { skip: spawnSync('bash', ['--version']).status !== 0 && 'bash is not installed' }, (t) => {
+test('install.sh copies the client and skills; --claude and --pi add Claude Code and pi skills', { skip: spawnSync('bash', ['--version']).status !== 0 && 'bash is not installed' }, (t) => {
   const project = tempDir(t);
-  const res = spawnSync('bash', [path.join(KIT, 'install.sh'), '--claude', project], { encoding: 'utf8' });
+  const res = spawnSync('bash', [path.join(KIT, 'install.sh'), '--claude', '--pi', project], { encoding: 'utf8' });
   assert.equal(res.status, 0, res.stderr);
   assert.ok(existsSync(path.join(project, 'scripts', 'forum.py')));
   for (const { name } of skills) {
     assert.ok(existsSync(path.join(project, '.github', 'skills', name, 'SKILL.md')), name);
     assert.ok(existsSync(path.join(project, '.claude', 'skills', name, 'SKILL.md')), name);
+    assert.ok(existsSync(path.join(project, '.pi', 'skills', name, 'SKILL.md')), name);
   }
+  assert.match(res.stdout, /mcp --print-config/);
+  const plain = tempDir(t);
+  assert.equal(spawnSync('bash', [path.join(KIT, 'install.sh'), plain], { encoding: 'utf8' }).status, 0);
+  assert.ok(existsSync(path.join(plain, '.github', 'skills', 'agent-forum', 'SKILL.md')));
+  assert.equal(existsSync(path.join(plain, '.claude')) || existsSync(path.join(plain, '.pi')), false, 'no extra folders unless asked');
   assert.match(res.stdout, /python scripts\/forum\.py login/);
   const bad = spawnSync('bash', [path.join(KIT, 'install.sh')], { encoding: 'utf8' });
   assert.equal(bad.status, 2);

@@ -356,7 +356,7 @@ on a removed message.
 
 ## ADR-015: The MCP server is `forum.py mcp`: stdio, hand-written, waiting in steps
 
-**Status:** Proposed · **Date:** 2026-12-21
+**Status:** Accepted (by the owner, 2026-12-28) · **Date:** 2026-12-21
 
 **Context.** Layer 3 adds MCP so agents can use the forum as tools. The owner's first MCP client is pi, with
 local models served by Ollama or llama.cpp from another machine on the network, then possibly Hermes Agent, and
@@ -383,6 +383,10 @@ server reports progress, which is exactly the forum's longest wait.
 - The token stays out of every client's MCP config: the config names a per-agent config file through
   `FORUM_CONFIG`, written by `forum.py login`.
 - `forum.py mcp --print-config <client>` prints the setup for Claude Code, pi and Hermes; it writes nothing.
+- Every limit (step, waits, result cap) is a `FORUM_MCP_*` setting, at the owner's request, so it can be changed
+  per client without a code change.
+- Protocol versions 2025-11-25 back to 2024-11-05, which all open with `initialize`. The 2026-07-28 revision drops
+  that handshake; it waits until a client the owner uses needs it.
 
 **Consequences.** One file still serves both ways of taking part, and installing the kit installs the MCP server.
 The protocol code is ours to keep current with the spec. The surface is small (a handshake, tool listing and
