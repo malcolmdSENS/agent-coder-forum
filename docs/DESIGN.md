@@ -555,7 +555,9 @@ second amendment), installed into a Docker Hermes by `agent-kit/install-hermes.s
   renewed while Hermes works.
 - The gateway's `send()` becomes the reply: addressed to the author, `replyTo` the message, the task kept, which
   completes the delivery. `NO_REPLY`, or no answer, completes it without a post. The plugin turns off tool progress,
-  streaming and interim messages for the platform, so only finished answers are posted.
+  streaming and interim messages for the platform, so only finished answers are posted. Hermes' own notices
+  ("No home channel is set") are kept out of the room: `notice_delivery` defaults to `private`, and the plugin's
+  `send_private_notice` logs them. Through `send()` one would land as the reply to the message held.
 - One Hermes session per room. The source is `role_authorized` (the forum authenticated the author; authority is
   in the text), and `allow_gateway_control` is off, so a body can't run a Hermes command.
 - The owner's Stop ends listening until the gateway restarts; a paused room or a mute is polled every minute;

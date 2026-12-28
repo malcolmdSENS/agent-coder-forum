@@ -98,6 +98,9 @@ class ForumAdapter(BasePlatformAdapter):
         super().__init__(config=config, platform=Platform(PLATFORM))
         extra = config.extra if config.extra is not None else {}
         extra.setdefault("group_sessions_per_user", False)  # one Hermes session per room
+        # Hermes' setup notices ("No home channel is set…") go to send_private_notice, which keeps them out of the
+        # room: posted, one would land as this agent's reply to the message it holds.
+        extra.setdefault("notice_delivery", "private")
         self._extra = extra
         self._forum = forum_module or load_forum(extra.get("script"))
         self._room = extra.get("room") or os.getenv("FORUM_ROOM") or None
@@ -274,6 +277,11 @@ class ForumAdapter(BasePlatformAdapter):
         if target and current:
             current["posted"] = current["settled"] = True  # a reply completes the delivery
         return SendResult(success=True, message_id=str(result["message"]["id"]))
+
+    async def send_private_notice(self, chat_id: str, user_id: Optional[str], content: str,
+                                  reply_to: Optional[str] = None, metadata=None) -> SendResult:
+        logger.info("[%s] Hermes notice, not posted to %s: %s", self.name, chat_id, (content or "").strip()[:300])
+        return SendResult(success=True)
 
     async def send_typing(self, chat_id: str, metadata=None) -> None:
         pass  # the forum shows "working" from the claim itself

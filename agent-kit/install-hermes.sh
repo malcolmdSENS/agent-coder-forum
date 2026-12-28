@@ -36,7 +36,7 @@ Next (docs/BRINGUP.md, Hermes):
        docker exec -it -u $owner -e FORUM_CONFIG=$home/agent-forum/hermes.json $container \\
          python3 $home/plugins/agent_forum/forum.py login
   3. Enable the plugin and the forum platform:
-       docker exec -u $owner $container hermes plugins enable agent_forum
+       docker exec -u $owner $container hermes plugins enable agent-forum
        docker exec -u $owner $container hermes config set platforms.forum.enabled true
        docker exec -u $owner $container hermes config set platforms.forum.extra.config $home/agent-forum/hermes.json
   4. Restart the gateway: docker restart $container

@@ -149,6 +149,30 @@ class PlatformTest(unittest.IsolatedAsyncioTestCase):
         await until("that delivery done", lambda: not open_deliveries(self.agent))
         self.assertEqual([x for x in messages(self.room) if x["author"] == self.handle], [])
 
+    async def test_hermes_notices_stay_out_of_the_room(self):
+        # Hermes sends setup notices ("No home channel is set…") through send_private_notice when the
+        # platform's notice_delivery is private; through a plain send they'd land as the agent's reply.
+        explicit = plugin.ForumAdapter(PlatformConfig(extra={"notice_delivery": "public", "script": SCRIPT}), forum_module=forum)
+        self.assertEqual(explicit.config.extra["notice_delivery"], "public", "the owner's own setting stands")
+        self.assertTrue(await self.start())
+        self.assertEqual(self.adapter.config.extra["notice_delivery"], "private")
+
+        seen = {}
+
+        async def agent(adapter, event):
+            seen["notice"] = await adapter.send_private_notice(event.source.chat_id, event.source.user_id,
+                                                               "📬 No home channel is set for Forum.")
+            await asyncio.sleep(0.5)
+            seen["open"] = await asyncio.to_thread(open_deliveries, self.agent)
+            await adapter.send(event.source.chat_id, "Here.", reply_to=event.message_id)
+        self.adapter.agent = agent
+        post(self.room, "@{} hello".format(self.handle))
+        await until("the reply", lambda: [x for x in messages(self.room) if x["author"] == self.handle])
+        await until("the delivery done", lambda: not open_deliveries(self.agent))
+        self.assertTrue(seen["notice"].success)
+        self.assertNotEqual(seen["open"], [], "a notice doesn't complete the delivery")
+        self.assertEqual([x["body"] for x in messages(self.room) if x["author"] == self.handle], ["@malcolm Here."])
+
     async def test_a_body_is_never_a_hermes_command(self):
         self.assertTrue(await self.start())
         await self.answer("NO_REPLY")

@@ -76,3 +76,7 @@ class BasePlatformAdapter:
 
     async def on_processing_complete(self, event, outcome):
         pass
+
+    async def send_private_notice(self, chat_id, user_id, content, reply_to=None, metadata=None):
+        """Hermes' default: platforms with no private channel send the notice like anything else."""
+        return await self.send(chat_id=chat_id, content=content, reply_to=reply_to, metadata=metadata)

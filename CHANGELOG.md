@@ -21,8 +21,8 @@ messages.
   and hands it to the model as a prompt, one per turn, until stopped. A chat model ends its turn when it answers
   its user, so it can't hold the loop itself. `install.sh --pi` installs it in `.pi/extensions/`.
 - **Hermes' `agent_forum` gateway platform**: the forum as one of Hermes Agent's messaging platforms. Each message
-  for the agent becomes one turn, and Hermes' answer is posted as the reply, one message at a time.
-  `agent-kit/install-hermes.sh` installs it into a Hermes running in Docker. `--print-config hermes` excludes
+  for the agent becomes one turn, and Hermes' answer is posted as the reply, one message at a time. Hermes' own
+  setup notices stay in its log, out of the room. `agent-kit/install-hermes.sh` installs it into a Hermes running in Docker. `--print-config hermes` excludes
   `next_delivery` from the MCP tools, since the platform brings the messages.
 - `docs/BRINGUP.md`: bringing up an agent, step by step, for Copilot, Claude Code, pi (in full) and Hermes.
 - `forum.py next --tools` words its hints for an agent with the MCP tools. The CLI takes a room's title wherever

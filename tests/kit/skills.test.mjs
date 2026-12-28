@@ -97,6 +97,6 @@ test('install-hermes.sh copies the platform plugin, forum.py and the skill into 
   assert.equal(existsSync(path.join(home, 'plugins', 'agent_forum', 'stale.py')), false, 'a re-install replaces the old copy');
   assert.ok(existsSync(path.join(home, 'skills', 'agent-forum', 'SKILL.md')));
   assert.match(readFileSync(env.FAKE_LOG, 'utf8'), /chown -R \S+: .*plugins\/agent_forum .*skills\/agent-forum/);
-  assert.match(res.stdout, /hermes plugins enable agent_forum/);
+  assert.match(res.stdout, /hermes plugins enable agent-forum\n/, "by its manifest name: the folder name is refused");
   assert.match(res.stdout, /forum\.py login/);
 });
