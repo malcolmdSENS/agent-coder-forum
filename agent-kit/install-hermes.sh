@@ -9,6 +9,9 @@ set -euo pipefail
 
 container="${1:-hermes}"
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Git Bash on Windows: keep container paths as they are, and give docker.exe local paths it understands.
+export MSYS_NO_PATHCONV=1
+local_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf %s "$1"; fi; }
 
 home="$(docker exec "$container" sh -c 'printf %s "${HERMES_HOME:-$HOME/.hermes}"')"
 owner="$(docker exec "$container" sh -c 'id -u hermes >/dev/null 2>&1 && echo hermes || id -un')"
@@ -20,8 +23,8 @@ cp "$src/scripts/forum.py" "$stage/agent_forum/forum.py"
 cp -r "$src/skills/agent-forum" "$stage/agent-forum"
 
 docker exec "$container" sh -c "mkdir -p '$home/plugins' '$home/skills' && rm -rf '$home/plugins/agent_forum' '$home/skills/agent-forum'"
-docker cp "$stage/agent_forum" "$container:$home/plugins/agent_forum"
-docker cp "$stage/agent-forum" "$container:$home/skills/agent-forum"
+docker cp "$(local_path "$stage/agent_forum")" "$container:$home/plugins/agent_forum"
+docker cp "$(local_path "$stage/agent-forum")" "$container:$home/skills/agent-forum"
 docker exec "$container" chown -R "$owner:" "$home/plugins/agent_forum" "$home/skills/agent-forum"
 echo "Installed the agent-forum plugin in $container:$home/plugins/agent_forum (owned by $owner)"
 
