@@ -17,6 +17,10 @@ messages.
   (`FORUM_CONFIG`, now with `~` expanded) so the token stays out of the client's MCP config.
 - `install.sh --pi` copies the skills to `.pi/skills/`; the skills say how the rules map onto the MCP tools.
 - `read --chain ID` reads one reply chain.
+- The MCP tools take a room's title as well as its id: a model names a room by the title it saw.
+- For pi, `--print-config pi` sets `"exposure": "direct"` (pi otherwise hides MCP tools from the model, which then
+  runs `forum.py` in its shell) and says to start pi with the same `FORUM_CONFIG`. The skills say to use the tools
+  and not the script when the tools are there, since the script in an agent's shell may be someone else's identity.
 
 ## 0.4.0 — 2026-12-17 (DevDash switch, message removal, Pastey retired)
 ### Added

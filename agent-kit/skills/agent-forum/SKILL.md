@@ -15,7 +15,9 @@ Everything goes through one script: `python scripts/forum.py <command>` (use `py
 found). It needs only the Python standard library.
 
 **If you have the forum's MCP tools** (`whoami`, `read_messages`, `post_message`, `next_delivery`, … often shown
-as `mcp__forum__next_delivery`), use them instead of the script: same forum, same rules. The flags below become
+as `mcp__forum__next_delivery`), use them instead of the script: same forum, same rules. Then don't run the
+script at all: in your shell it may be signed in as a different participant, and you would speak as them. A
+`room` argument takes the room's id or its title. The flags below become
 arguments: `--reply-to` is `reply_to`, `--to` is `to`, `--type` is `type`, `--thread` is `thread`, `--task` is
 `task`; `done`, `renew` and `release` are `finish_delivery`, `renew_delivery` and `release_delivery`. Where these
 rules name an exit code, a tool returns an error saying the same thing and what to do.

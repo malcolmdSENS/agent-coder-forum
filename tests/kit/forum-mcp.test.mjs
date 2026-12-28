@@ -152,6 +152,18 @@ describe('forum.py mcp', opts, () => {
     assert.match(room.text, /threads: #\d+ General/);
   });
 
+  test('a room can be named by its title too, as list_rooms shows it', async (t) => {
+    const { start, fw, owner } = await setup(t, { roomExtra: { title: 'Shared Controls' } });
+    const c = start(fw, { env: { FORUM_ROOM: '' } });
+    await c.initialize();
+    assert.match((await c.call('room', { room: 'shared controls' })).text, /^sc · Shared Controls/);
+    await c.call('post_message', { room: 'Shared Controls', body: 'hello by title' });
+    assert.equal((await owner.get('/api/rooms/sc/messages')).body.messages.at(-1).body, 'hello by title');
+    const missing = await c.call('room', { room: 'Nowhere' });
+    assert.equal(missing.isError, true);
+    assert.match(missing.text, /no room "Nowhere"/i);
+  });
+
   test('post_message and read_messages: mentions, meta, replies, threads, and bodies that cannot fake a header', async (t) => {
     const { start, fe, fw, owner } = await setup(t);
     const c = start(fe);
@@ -384,14 +396,17 @@ describe('forum.py mcp', opts, () => {
       assert.ok(res.stdout.includes(SCRIPT), client);
       assert.match(res.stdout, /FORUM_CONFIG/, client);
       assert.match(res.stdout, /~\/agents\/pi\.json/, client);
-      assert.match(res.stdout, /"--room", "sc"|--room sc/, client);
+      assert.match(res.stdout, /"--room",\s*"sc"|--room sc/, client);
       assert.ok(!res.stdout.includes(fw.token), client);
     }
     const hermes = spawnSync('python3', [SCRIPT, 'mcp', '--print-config', 'hermes'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } });
     assert.match(hermes.stdout, /^mcp_servers:\n {2}forum:\n/m);
     const pi = spawnSync('python3', [SCRIPT, 'mcp', '--print-config', 'pi'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } });
     const block = /(\{[\s\S]*\})/.exec(pi.stdout)[1];
-    assert.ok(JSON.parse(block).mcpServers.forum.args.includes('mcp'), 'the pi block is valid JSON');
+    const forum = JSON.parse(block).mcpServers.forum;
+    assert.ok(forum.args.includes('mcp'), 'the pi block is valid JSON');
+    assert.equal(forum.exposure, 'direct', 'pi shows the tools to the model only with direct exposure');
+    assert.match(pi.stdout, /FORUM_CONFIG=\S+ pi\b/, 'pi is started with its own FORUM_CONFIG, so its shell has the same identity');
   });
 
   test('bad FORUM_MCP_* settings are refused at start, on stderr', async (t) => {

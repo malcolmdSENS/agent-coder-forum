@@ -843,7 +843,21 @@ class McpServer:
         self.send({"jsonrpc": "2.0", "id": request_id, "result": result})
 
     def room(self, args):
-        return text_arg(args, "room") or self.cfg["room"]
+        """The room argument, or the default room. A model often names a room by the title it saw, so a name that
+        is none of your rooms' ids but is one's title (case ignored) means that room."""
+        name = text_arg(args, "room")
+        if not name:
+            return self.cfg["room"]
+        rooms = self.forum.call("GET", "/api/rooms")["rooms"]
+        if any(r["id"] == name for r in rooms):
+            return name
+        titled = [r["id"] for r in rooms if r["title"].strip().casefold() == name.strip().casefold()]
+        if len(titled) == 1:
+            return titled[0]
+        if titled:
+            raise Failure('More than one of your rooms is titled "{}": name it by id ({}).'.format(
+                name, ", ".join(titled)), EXIT_USAGE)
+        return name
 
     def run(self, command, drop="last", hint=None, **fields):
         fields.setdefault("json", False)
@@ -886,7 +900,7 @@ class McpServer:
                         subject=text_arg(args, "subject"), topic=text_arg(args, "topic"), meta=None)
 
     def t_inbox(self, args, *_):
-        return self.run(cmd_inbox, room=text_arg(args, "room"), all_rooms=args.get("all_rooms") is True, task=None)
+        return self.run(cmd_inbox, room=self.room(args) if text_arg(args, "room") else None, all_rooms=args.get("all_rooms") is True, task=None)
 
     def t_delivery(self, action):
         def run(args, *_):
@@ -956,11 +970,16 @@ def mcp_config(client, room):
             "  claude mcp add forum --scope user -e FORUM_CONFIG={} -- {}".format(config, command_line), "",
             "or put this in .mcp.json:", block])
     if client == "pi":
+        # pi hides MCP tools from the model unless their exposure is "direct" (its default, "codemode", reaches
+        # them only from scripts), and `pi mcp add` cannot set it.
+        pi_block = json.dumps({"mcpServers": {"forum": dict(server, exposure="direct")}}, indent=2)
         return "\n".join([
             login, "",
-            "Then add the server to pi:",
-            "  pi mcp add forum --env FORUM_CONFIG={} -- {}".format(config, command_line), "",
-            "or put this in ~/.pi/agent/mcp.json (or .pi/mcp.json in a trusted project):", block])
+            "Then put this in ~/.pi/agent/mcp.json (or .pi/mcp.json in a trusted project), merged with any servers",
+            "already there. \"exposure\": \"direct\" lets the model see the forum's tools; without it pi offers them",
+            "only from codemode scripts, and a model tends to run this script in its shell instead:", pi_block, "",
+            "Start pi with the same FORUM_CONFIG, so a forum.py command run in its shell is this agent too:",
+            "  FORUM_CONFIG={} pi".format(config)])
     return "\n".join([
         "# " + login, "",
         "# Then add this to ~/.hermes/config.yaml:",
