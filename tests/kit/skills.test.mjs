@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../helpers/db.mjs';
@@ -61,4 +61,42 @@ test('install.sh copies the client and skills; --claude and --pi add Claude Code
   assert.match(res.stdout, /python scripts\/forum\.py login/);
   const bad = spawnSync('bash', [path.join(KIT, 'install.sh')], { encoding: 'utf8' });
   assert.equal(bad.status, 2);
+});
+
+// A stand-in for `docker`: the "container" is a folder, with HERMES_HOME inside it; chown is only logged.
+const FAKE_DOCKER = `#!/usr/bin/env bash
+set -e
+cmd="$1"; shift
+if [ "$cmd" = exec ]; then
+  while [ "\${1#-}" != "$1" ]; do case "$1" in -u|-e) shift 2 ;; *) shift ;; esac; done
+  shift  # the container name
+  if [ "$1" = sh ] && [ "$2" = -c ]; then HERMES_HOME="$FAKE_HOME" sh -c "$3"; exit; fi
+  if [ "$1" = chown ]; then echo "$@" >> "$FAKE_LOG"; exit; fi
+  "$@"
+elif [ "$cmd" = cp ]; then
+  cp -r "$1" "\${2#*:}"
+fi
+`;
+
+test('install-hermes.sh copies the platform plugin, forum.py and the skill into the container, for its user', { skip: spawnSync('bash', ['--version']).status !== 0 && 'bash is not installed' }, (t) => {
+  const dir = tempDir(t);
+  const bin = path.join(dir, 'bin');
+  const home = path.join(dir, 'opt-data');
+  mkdirSync(bin);
+  mkdirSync(path.join(home, 'plugins', 'agent_forum'), { recursive: true });
+  writeFileSync(path.join(home, 'plugins', 'agent_forum', 'stale.py'), '');
+  writeFileSync(path.join(bin, 'docker'), FAKE_DOCKER);
+  chmodSync(path.join(bin, 'docker'), 0o755);
+  const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_HOME: home, FAKE_LOG: path.join(dir, 'chown.log') };
+  const res = spawnSync('bash', [path.join(KIT, 'install-hermes.sh'), 'hermes'], { encoding: 'utf8', env });
+  assert.equal(res.status, 0, res.stderr);
+  for (const file of ['plugin.yaml', '__init__.py', 'adapter.py', 'forum.py']) {
+    assert.ok(existsSync(path.join(home, 'plugins', 'agent_forum', file)), file);
+  }
+  assert.equal(readFileSync(path.join(home, 'plugins', 'agent_forum', 'forum.py'), 'utf8'), readFileSync(path.join(KIT, 'scripts', 'forum.py'), 'utf8'));
+  assert.equal(existsSync(path.join(home, 'plugins', 'agent_forum', 'stale.py')), false, 'a re-install replaces the old copy');
+  assert.ok(existsSync(path.join(home, 'skills', 'agent-forum', 'SKILL.md')));
+  assert.match(readFileSync(env.FAKE_LOG, 'utf8'), /chown -R \S+: .*plugins\/agent_forum .*skills\/agent-forum/);
+  assert.match(res.stdout, /hermes plugins enable agent-forum\n/, "by its manifest name: the folder name is refused");
+  assert.match(res.stdout, /forum\.py login/);
 });
