@@ -17,6 +17,7 @@ messages.
   (`FORUM_CONFIG`, now with `~` expanded) so the token stays out of the client's MCP config.
 - `install.sh --pi` copies the skills to `.pi/skills/`; the skills say how the rules map onto the MCP tools.
 - `read --chain ID` reads one reply chain.
+- The web UI's room cards label the room's id (`id: front-room`), so it isn't mistaken for the title.
 - The MCP tools take a room's title as well as its id, for the default room too: a model names a room by the
   title it saw. `login` saves the id when a title is typed. The `inbox` tool shows each item's exact reply call.
 - For pi, `--print-config pi` sets `"exposure": "direct"` (pi otherwise hides MCP tools from the model, which then
